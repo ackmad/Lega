@@ -1,0 +1,2 @@
+<!-- Keep device builds offline, including bundled OCR. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

@@ -1,0 +1,899 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/android_app_service.dart';
+
+part 'trash_report.dart';
+part 'photo_page.dart';
+
+class MediaEntry {
+  MediaEntry(Map data)
+    : receipt = ReceiptStatus(data),
+      id = data['id'] as int?,
+      favorite = data['favorite'] == true,
+      decision = data['decision'] as String? ?? 'none',
+      name = data['name'] as String?,
+      folder = data['folder'] as String?,
+      volume = data['volume'] as String,
+      video = data['video'] as bool,
+      size = data['size'] as int? {
+    if (data.containsKey('documentKey') ||
+        data.containsKey('kind') ||
+        data.containsKey('uri') ||
+        volume.isEmpty ||
+        (size ?? 0) < 0) {
+      throw const FormatException();
+    }
+  }
+
+  final ReceiptStatus receipt;
+  final int? id;
+  final bool favorite;
+  final String decision;
+  final String? name;
+  final String? folder;
+  final String volume;
+  final bool video;
+  final int? size;
+}
+
+class DuplicateSummary {
+  DuplicateSummary(Map data)
+    : groups = data['groups'] as int,
+      files = data['files'] as int,
+      bytes = data['bytes'] as int,
+      failed = data['failed'] as int,
+      skipped = data['skipped'] as int {
+    if (groups < 0 ||
+        files < groups * 2 ||
+        bytes < 0 ||
+        failed < 0 ||
+        skipped < 0 ||
+        (groups == 0) != (files == 0) ||
+        (files == 0) != (bytes == 0)) {
+      throw const FormatException();
+    }
+  }
+
+  final int groups, files, bytes, failed, skipped;
+}
+
+class DuplicateGroup {
+  DuplicateGroup(Map data)
+    : copies = data['copies'] as int,
+      size = data['size'] as int,
+      offset = data['offset'] as int,
+      limit = data['limit'] as int,
+      rows = (data['rows'] as List).cast<Map>().map(MediaEntry.new).toList() {
+    if (copies < 2 ||
+        size <= 0 ||
+        limit < 1 ||
+        offset < 0 ||
+        offset >= copies ||
+        offset % limit != 0 ||
+        rows.length != (copies - offset).clamp(0, limit) ||
+        rows.any((entry) => entry.size != size))
+      throw const FormatException();
+  }
+  final int copies, size, offset, limit;
+  final List<MediaEntry> rows;
+}
+
+class ProtectionPage {
+  ProtectionPage(Map data, this.offset)
+    : mask = data['mask'] as bool,
+      more = data['more'] as bool,
+      limit = data['limit'] as int,
+      missing = data['missing'] as int,
+      rows = (data['rows'] as List).cast<Map>().map(MediaEntry.new).toList() {
+    if (data['offset'] != offset ||
+        limit <= 0 ||
+        offset < 0 ||
+        offset % limit != 0 ||
+        missing < 0 ||
+        rows.length > limit ||
+        (more && rows.length != limit) ||
+        rows.any(
+          (e) =>
+              e.id == null ||
+              !(e.favorite ||
+                  e.receipt.locked ||
+                  e.decision == 'save' ||
+                  e.decision == 'ambiguous'),
+        ) ||
+        rows.map((e) => (e.volume, e.id)).toSet().length != rows.length) {
+      throw const FormatException();
+    }
+  }
+
+  final int offset, limit, missing;
+  final bool mask, more;
+  final List<MediaEntry> rows;
+}
+
+class SelectionPage {
+  SelectionPage(Map data)
+    : revision = data['revision'] as String,
+      count = data['count'] as int,
+      bytes = data['bytes'] as int,
+      unknown = data['unknown'] as int,
+      offset = data['offset'] as int,
+      limit = data['limit'] as int,
+      rows = (data['rows'] as List).cast<Map>().map(MediaEntry.new).toList() {
+    if (revision.isEmpty ||
+        count < 0 ||
+        bytes < 0 ||
+        unknown < 0 ||
+        unknown > count ||
+        limit <= 0 ||
+        offset < 0 ||
+        offset % limit != 0 ||
+        (offset > 0 && offset >= count) ||
+        rows.length != (count - offset).clamp(0, limit) ||
+        rows.any((row) => row.id == null || row.decision != 'select') ||
+        rows.map((row) => (row.volume, row.id)).toSet().length != rows.length) {
+      throw const FormatException();
+    }
+  }
+  final String revision;
+  final int count, bytes, unknown, offset, limit;
+  final List<MediaEntry> rows;
+}
+
+class SimilarSummary {
+  SimilarSummary(Map data)
+    : pairs = data['pairs'] as int,
+      total = data['total'] as int,
+      failed = data['failed'] as int,
+      skipped = data['skipped'] as int {
+    if (total < 0 ||
+        pairs < 0 ||
+        failed < 0 ||
+        skipped < 0 ||
+        failed + skipped > total ||
+        (pairs > 0 && pairs >= total - failed - skipped))
+      throw const FormatException();
+  }
+  final int pairs, total, failed, skipped;
+}
+
+class SimilarPhoto {
+  SimilarPhoto(Map data)
+    : entry = MediaEntry(data),
+      preview = data['preview'] as Uint8List?,
+      width = data['width'] as int?,
+      height = data['height'] as int? {
+    if (entry.video || entry.id == null) throw const FormatException();
+  }
+  final MediaEntry entry;
+  final Uint8List? preview;
+  final int? width, height;
+}
+
+class SimilarPair {
+  SimilarPair(Map data)
+    : distance = data['distance'] as int,
+      photos = (data['rows'] as List)
+          .cast<Map>()
+          .map(SimilarPhoto.new)
+          .toList() {
+    if (distance < 0 ||
+        distance > 10 ||
+        photos.length != 2 ||
+        photos.map((p) => (p.entry.volume, p.entry.id)).toSet().length != 2)
+      throw const FormatException();
+  }
+  final int distance;
+  final List<SimilarPhoto> photos;
+}
+
+class InventoryPage {
+  InventoryPage(Map data)
+    : session = data['session'] as String,
+      finished = DateTime.fromMillisecondsSinceEpoch(data['finished'] as int),
+      partial = data['partial'] as bool,
+      images = data['images'] as int,
+      videos = data['videos'] as int,
+      bytes = data['bytes'] as int,
+      unknown = data['unknown'] as int,
+      photos = data['photos'] == null
+          ? null
+          : PhotoCounts(data['photos'] as Map, data['images'] as int),
+      similar = data['similar'] == null
+          ? null
+          : SimilarSummary(data['similar'] as Map),
+      duplicates = data['duplicates'] == null
+          ? null
+          : DuplicateSummary(data['duplicates'] as Map),
+      offset = data['offset'] as int,
+      limit = data['limit'] as int,
+      rows = (data['rows'] as List).cast<Map>().map(MediaEntry.new).toList() {
+    if ((similar?.total ?? 0) > images) throw const FormatException();
+    final summary = duplicates;
+    if (summary != null &&
+        (summary.files + summary.failed + summary.skipped > total ||
+            summary.bytes > bytes))
+      throw const FormatException();
+    if (session.isEmpty ||
+        images < 0 ||
+        videos < 0 ||
+        bytes < 0 ||
+        unknown < 0 ||
+        unknown > total ||
+        limit <= 0 ||
+        offset < 0 ||
+        offset % limit != 0 ||
+        (offset > 0 && offset >= total) ||
+        rows.length != (total - offset).clamp(0, limit)) {
+      throw const FormatException();
+    }
+  }
+
+  final String session;
+  final DateTime finished;
+  final DuplicateSummary? duplicates;
+  final SimilarSummary? similar;
+  final PhotoCounts? photos;
+  final bool partial;
+  final int images, videos, bytes, unknown, offset, limit;
+  final List<MediaEntry> rows;
+  int get total => images + videos;
+}
+
+class ScanProgress {
+  ScanProgress(Map data)
+    : session = data['session'] as String,
+      processed = data['processed'] as int,
+      reused = data['reused'] as int? ?? 0,
+      stage = data['stage'] as String?,
+      ocrTotal = data['ocrTotal'] as int?,
+      ocrChecked = data['ocrChecked'] as int?,
+      visualTotal = data['visualTotal'] as int?,
+      visualChecked = data['visualChecked'] as int?,
+      hashChecked = data['hashChecked'] as int?,
+      hashTotal = data['hashTotal'] as int?,
+      hashFailed = data['hashFailed'] as int? ?? 0,
+      ready = data['ready'] as bool {
+    if ((ocrTotal == null) != (ocrChecked == null) ||
+        (ocrTotal != null &&
+            (ocrTotal! > processed ||
+                ocrChecked! < 0 ||
+                ocrChecked! > ocrTotal! ||
+                (ready && ocrChecked != ocrTotal)))) {
+      throw const FormatException();
+    }
+    if ((visualTotal == null) != (visualChecked == null) ||
+        (visualTotal != null &&
+            (visualTotal! > processed ||
+                visualChecked! < 0 ||
+                visualChecked! > visualTotal! ||
+                (ready && visualChecked != visualTotal))))
+      throw const FormatException();
+    final total = hashTotal;
+    final checked = hashChecked;
+    if ((total == null) != (checked == null) ||
+        hashFailed < 0 ||
+        hashFailed > (checked ?? 0) ||
+        (total != null &&
+            checked != null &&
+            (checked < 0 ||
+                checked > total ||
+                total > processed ||
+                (ready && checked != total))))
+      throw const FormatException();
+    if (session.isEmpty || processed < 0 || reused < 0 || reused > processed) {
+      throw const FormatException();
+    }
+  }
+  final String session;
+  final int processed, reused, hashFailed;
+  final int? ocrTotal,
+      ocrChecked,
+      hashChecked,
+      hashTotal,
+      visualTotal,
+      visualChecked;
+  final String? stage;
+  final bool ready;
+}
+
+enum ScanAction { pause, cancel }
+
+class MediaInventory extends ChangeNotifier {
+  static const _channel = MethodChannel('com.mycleaningmemories/inventory');
+  MediaAccess _access = MediaAccess.unknown;
+  int _revision = 0;
+  final _decisions = <(String, int), String>{};
+  final _receipts = <(String, int), ReceiptStatus>{};
+  void _clearReview() {
+    _decisions.clear();
+    _receipts.clear();
+  }
+
+  ReceiptStatus receiptFor(MediaEntry entry) =>
+      _receipts[(entry.volume, entry.id)] ?? entry.receipt;
+
+  InventoryPage? page;
+  int selected = 0;
+  TrashReport? report;
+  bool submitting = false;
+  bool _disposed = false;
+
+  Future<TrashReport> confirmTrash(
+    String session,
+    String revision,
+    String plan,
+  ) async {
+    if (!allowed || busy || page?.session != session || plan.isEmpty)
+      throw const FormatException();
+    submitting = true;
+    try {
+      final data = await _channel.invokeMapMethod<String, Object?>(
+        'confirmTrash',
+        {'session': session, 'revision': revision, 'plan': plan},
+      );
+      if (data == null) throw const FormatException();
+      final next = TrashReport(data);
+      if (!_disposed) {
+        report = next;
+        if (next.verified > 0 || next.unknown > 0) {
+          page = null;
+          selected = 0;
+          _clearReview();
+        }
+      }
+      return next;
+    } on PlatformException catch (e) {
+      if (!_disposed && e.code == 'access_changed')
+        setAccess(MediaAccess.unknown);
+      rethrow;
+    } finally {
+      submitting = false;
+      if (!_disposed) {
+        if (allowed && page == null && !loading) {
+          await _run((revision) async {
+            await _recover(revision);
+            if (revision == _revision) await _readPage(revision);
+          });
+        } else {
+          notifyListeners();
+        }
+      }
+    }
+  }
+
+  Future<TrashReport> reportPage(String operation, int offset) async {
+    final data = await _channel.invokeMapMethod<String, Object?>(
+      'getCleanupResult',
+      {'operation': operation, 'offset': offset},
+    );
+    if (data == null ||
+        data['operation'] != operation ||
+        data['offset'] != offset)
+      throw const FormatException();
+    return TrashReport(data);
+  }
+
+  Future<Map<String, Object?>> _sessionRequest(
+    String method,
+    String session,
+    Map<String, Object?> args,
+  ) async {
+    final revision = _revision;
+    if (!allowed || busy || page?.session != session)
+      throw const FormatException();
+    try {
+      final result = await _channel.invokeMapMethod<String, Object?>(method, {
+        'session': session,
+        ...args,
+      });
+      if (revision != _revision ||
+          result == null ||
+          result['session'] != session ||
+          page?.session != session) {
+        throw const FormatException();
+      }
+      return result;
+    } on PlatformException catch (e) {
+      if (e.code == 'access_changed' && revision == _revision) {
+        page = null;
+        _clearReview();
+        selected = 0;
+        error = 'Akses media berubah. Periksa izin di Beranda.';
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
+
+  Future<ProtectionPage> readProtections(String session, int offset) async {
+    final data = await _sessionRequest('readProtections', session, {
+      'offset': offset,
+    });
+    return ProtectionPage(data, offset);
+  }
+
+  Future<void> setProtectionMask(String session, bool mask) async {
+    if (!allowed ||
+        busy ||
+        page?.session != session ||
+        await _channel.invokeMethod<bool>('setProtectionMask', {
+              'session': session,
+              'mask': mask,
+            }) !=
+            true) {
+      throw const FormatException();
+    }
+  }
+
+  Future<void> clearMediaIndex() async {
+    if (busy || _disposed) throw const FormatException();
+    final revision = ++_revision;
+    loading = true;
+    notifyListeners();
+    try {
+      if (await _channel.invokeMethod<bool>('clearMediaIndex') != true) {
+        throw const FormatException();
+      }
+      if (revision != _revision) return;
+      _clearReview();
+      page = null;
+      selected = 0;
+      progress = null;
+      pendingAction = null;
+      error = null;
+      notice =
+          'Indeks media dihapus. Pindai ulang untuk melihat hasil terbaru.';
+    } finally {
+      if (revision == _revision) {
+        loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<SelectionPage> readSelection(
+    String session, {
+    int offset = 0,
+    String? revision,
+    MediaEntry? remove,
+  }) async {
+    final result = await _sessionRequest(
+      remove == null ? 'readSelection' : 'removeSelection',
+      session,
+      {
+        'offset': offset,
+        'revision': revision,
+        if (remove != null) ...{'volume': remove.volume, 'id': remove.id},
+      },
+    );
+    final next = SelectionPage(result);
+    if (remove == null && revision != null && next.revision != revision)
+      throw const FormatException();
+    if (remove != null) _decisions[(remove.volume, remove.id!)] = 'none';
+    selected = next.count;
+    notifyListeners();
+    return next;
+  }
+
+  Future<Map<String, Object?>> prepareCleanup(
+    String session,
+    SelectionPage list,
+  ) async {
+    final result = await _sessionRequest('prepareCleanup', session, {
+      'revision': list.revision,
+    });
+    if (result['revision'] != list.revision ||
+        result['count'] != list.count ||
+        result['bytes'] != list.bytes ||
+        result['unknown'] != list.unknown ||
+        ((result['reason'] == null) &&
+            (list.count == 0 ||
+                list.unknown != 0 ||
+                result['plan'] is! String ||
+                (result['plan'] as String).isEmpty))) {
+      throw const FormatException();
+    }
+    return result;
+  }
+
+  String decisionFor(MediaEntry entry) =>
+      _decisions[(entry.volume, entry.id)] ?? entry.decision;
+
+  Future<Map<String, Object?>> review(
+    String session,
+    MediaEntry entry, {
+    String? action,
+  }) async {
+    final revision = _revision;
+    if (!allowed || busy || entry.id == null || session != page?.session) {
+      throw const FormatException();
+    }
+    if (action != null && decisionFor(entry) == 'ambiguous') {
+      throw const FormatException();
+    }
+    final receiptAction = action == 'checkReceipt' || action == 'unlockReceipt';
+    if (receiptAction && entry.video) throw const FormatException();
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      action == null ? 'getPreview' : 'setDecision',
+      {
+        'session': session,
+        'volume': entry.volume,
+        'id': entry.id,
+        if (action != null) ...{
+          'action': action,
+          'expected': decisionFor(entry),
+        },
+      },
+    );
+    if (revision != _revision ||
+        page?.session != session ||
+        result == null ||
+        result['session'] != session ||
+        result['id'] != entry.id ||
+        result['volume'] != entry.volume ||
+        result['video'] != entry.video ||
+        !const {
+          'none',
+          'save',
+          'select',
+          'skip',
+          'ambiguous',
+        }.contains(result['decision']) ||
+        (action != null &&
+            !receiptAction &&
+            result['decision'] != (action == 'clear' ? 'none' : action))) {
+      throw const FormatException();
+    }
+    final status = ReceiptStatus(result);
+    if (receiptAction &&
+        (status.state == null ||
+            action == 'unlockReceipt' && (!status.flagged || status.locked) ||
+            result['decision'] == 'select' && decisionFor(entry) != 'select')) {
+      throw const FormatException();
+    }
+    if (status.locked) result['block'] = 'receipt_locked';
+    if (result['receipts'] case final Map counts) {
+      page!.photos?.receipts = ReceiptCounts(counts, page!.images);
+    }
+    if (result['selected'] case final int count) selected = count;
+    final decision = result['decision'] as String;
+    final old = receiptFor(entry);
+    if (receiptAction ||
+        old.state != status.state ||
+        old.locked != status.locked ||
+        decisionFor(entry) != decision) {
+      _receipts[(entry.volume, entry.id!)] = status;
+      _decisions[(entry.volume, entry.id!)] = decision;
+      notifyListeners();
+    }
+    return result;
+  }
+
+  ScanProgress? progress;
+  String? error;
+  String? notice;
+  ScanAction? pendingAction;
+  bool loading = false;
+  bool running = false;
+  bool publishing = false;
+
+  bool get allowed =>
+      _access == MediaAccess.full || _access == MediaAccess.partial;
+  bool get busy => loading || running || submitting;
+  bool get paused => progress != null && !running;
+  bool get canStop =>
+      !publishing && pendingAction == null && (running || (paused && !loading));
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _revision++;
+    super.dispose();
+  }
+
+  void setAccess(MediaAccess value) {
+    if (_access == value) return;
+    _revision++;
+    _access = value;
+    selected = 0;
+    _clearReview();
+    page = null;
+    error = null;
+    notice = null;
+    progress = null;
+    pendingAction = null;
+    loading = running = publishing = false;
+    if (allowed && !submitting) {
+      _run((revision) async {
+        await _recover(revision);
+        if (revision == _revision) await _readPage(revision);
+      });
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> _recover(int revision) async {
+    final state = await _channel.invokeMapMethod<String, Object?>(
+      'getScanState',
+    );
+    if (revision != _revision) return;
+    if (state?['cleanup'] case final Map data) {
+      report = TrashReport(data);
+      final scan = state?['progress'];
+      progress = scan == null ? null : ScanProgress(scan as Map);
+    } else {
+      progress = state == null ? null : ScanProgress(state);
+    }
+  }
+
+  Future<void> _readPage(
+    int revision, {
+    String? session,
+    int offset = 0,
+    int? expected,
+  }) async {
+    final data = await _channel.invokeMapMethod<String, Object?>('readPage', {
+      'session': session,
+      'offset': offset,
+    });
+    if (revision != _revision) return;
+    final next = data == null ? null : InventoryPage(data);
+    if ((session != null && session != next?.session) ||
+        (next != null &&
+            (next.offset != offset ||
+                next.partial != (_access == MediaAccess.partial) ||
+                (expected != null && next.total != expected)))) {
+      page = null;
+      throw const FormatException();
+    }
+    if (next?.session != page?.session) _clearReview();
+    selected = data?['selected'] as int? ?? 0;
+    page = next;
+    if (page == null && report != null && notice == null) {
+      notice = 'Pindai ulang untuk melihat isi penyimpanan terbaru.';
+    }
+  }
+
+  Future<PhotoPage> readPhotos(
+    String session,
+    PhotoCategory category,
+    PhotoSource source,
+    PhotoDate date, {
+    required int offset,
+    int? start,
+    int? end,
+  }) async {
+    final revision = _revision;
+    if (!allowed ||
+        page?.session != session ||
+        offset < 0 ||
+        (date == PhotoDate.range
+            ? start == null || end == null || start >= end
+            : start != null || end != null)) {
+      throw const FormatException();
+    }
+    final args = {
+      'session': session,
+      'category': category.name,
+      'source': source.name,
+      'date': date.name,
+      'start': start,
+      'end': end,
+      'offset': offset,
+    };
+    final data = await _channel.invokeMapMethod<String, Object?>(
+      'readPhotos',
+      args,
+    );
+    if (revision != _revision ||
+        !allowed ||
+        page?.session != session ||
+        data == null ||
+        args.entries.any((arg) => data[arg.key] != arg.value))
+      throw const FormatException();
+    final result = PhotoPage(data);
+    if (result.count > page!.images ||
+        result.rows.any(
+          (row) =>
+              (source != PhotoSource.all && row.source != source) ||
+              (category == PhotoCategory.screenshots && row.shotHint == null) ||
+              (date == PhotoDate.unknown && row.stamp != null) ||
+              (date == PhotoDate.range &&
+                  (row.stamp == null ||
+                      row.stamp! < start! ||
+                      row.stamp! >= end!)),
+        )) {
+      throw const FormatException();
+    }
+    return result;
+  }
+
+  Future<SimilarPair> readSimilar(String session, int pair) async {
+    final revision = _revision;
+    if (!allowed ||
+        page?.session != session ||
+        pair < 0 ||
+        pair >= (page?.similar?.pairs ?? 0)) {
+      throw const FormatException();
+    }
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'readSimilar',
+      {'session': session, 'pair': pair},
+    );
+    if (revision != _revision ||
+        page?.session != session ||
+        result == null ||
+        result['session'] != session ||
+        result['pair'] != pair)
+      throw const FormatException();
+    return SimilarPair(result);
+  }
+
+  Future<DuplicateGroup> readDuplicates(
+    String session,
+    int group,
+    int offset,
+  ) async {
+    final revision = _revision;
+    final count = page?.duplicates?.groups ?? 0;
+    if (!allowed ||
+        page?.session != session ||
+        group < 0 ||
+        group >= count ||
+        offset < 0) {
+      throw const FormatException();
+    }
+    final data = await _channel.invokeMapMethod<String, Object?>(
+      'readDuplicates',
+      {'session': session, 'group': group, 'offset': offset},
+    );
+    if (revision != _revision ||
+        data == null ||
+        data['session'] != session ||
+        data['group'] != group ||
+        data['offset'] != offset)
+      throw const FormatException();
+    return DuplicateGroup(data);
+  }
+
+  Future<void> turnPage(int offset) => _run(
+    (revision) => _readPage(revision, session: page?.session, offset: offset),
+  );
+
+  void pause() {
+    if (!running || !canStop) return;
+    pendingAction = ScanAction.pause;
+    notifyListeners();
+  }
+
+  void cancel() {
+    if (!canStop) return;
+    pendingAction = ScanAction.cancel;
+    if (running) {
+      notifyListeners();
+    } else {
+      _run(_stop);
+    }
+  }
+
+  Future<void> _stop(int revision) async {
+    final current = progress!;
+    final args = {'session': current.session};
+    if (pendingAction == ScanAction.cancel) {
+      final ok = await _channel.invokeMethod<bool>('cancelScan', args);
+      if (revision != _revision) return;
+      if (ok != true) throw const FormatException();
+      progress = null;
+      notice = 'Pemindaian dibatalkan. File asli tetap utuh.';
+    } else {
+      final saved = await _channel.invokeMapMethod<String, Object?>(
+        'pauseScan',
+        args,
+      );
+      if (revision != _revision) return;
+      if (saved == null || saved['session'] != current.session)
+        throw const FormatException();
+      progress = ScanProgress(saved);
+    }
+  }
+
+  Future<void> scan() => _run((revision) async {
+    var resume = progress != null;
+    while (revision == _revision) {
+      final previous = progress;
+      final batch = await _channel.invokeMapMethod<String, Object?>(
+        'readBatch',
+        {'session': previous?.session, 'resume': resume},
+      );
+      if (revision != _revision) return;
+      if (batch == null) throw const FormatException();
+      final next = ScanProgress(batch);
+      final reset = resume && batch['restarted'] == true;
+      if (previous != null &&
+          (previous.session != next.session ||
+              (!reset && previous.processed > next.processed))) {
+        throw const FormatException();
+      }
+      if (reset)
+        notice =
+            'Isi penyimpanan berubah. Volume yang berubah diperiksa ulang.';
+      resume = false;
+      progress = next;
+      if (pendingAction != null) {
+        await _stop(revision);
+        return;
+      }
+      if (next.ready) {
+        publishing = true;
+        notifyListeners();
+        final ok = await _channel.invokeMethod<bool>('publishScan', {
+          'session': next.session,
+        });
+        if (revision != _revision) return;
+        if (ok != true) throw const FormatException();
+        progress = null;
+        page = null;
+        notice = null;
+        await _readPage(
+          revision,
+          session: next.session,
+          expected: next.processed,
+        );
+        return;
+      }
+      notifyListeners();
+    }
+  }, scanning: true);
+
+  Future<void> _run(
+    Future<void> Function(int) work, {
+    bool scanning = false,
+  }) async {
+    if (!allowed || busy) return;
+    final revision = ++_revision;
+    error = notice = null;
+    loading = true;
+    running = scanning;
+    notifyListeners();
+    try {
+      await work(revision);
+    } on PlatformException catch (e) {
+      if (revision != _revision) return;
+      if (e.code == 'access_changed') {
+        page = null;
+        progress = null;
+      } else if (scanning || pendingAction != null) {
+        try {
+          await _recover(revision);
+        } on Exception {
+          if (revision == _revision) progress = null;
+        }
+        if (revision != _revision) return;
+      }
+      error = switch (e.code) {
+        'access_changed' =>
+          'Akses media berubah. Periksa izin di Beranda lalu pindai ulang.',
+        'volume_unavailable' =>
+          'Volume penyimpanan belum tersedia. Sambungkan kembali lalu lanjutkan.',
+        'source_changed' =>
+          'Isi penyimpanan berubah. Lanjutkan untuk memeriksa ulang volume yang berubah.',
+        'storage_full' =>
+          'Ruang penyimpanan tidak cukup. Periksa penyimpanan di Pengaturan Android.',
+        _ =>
+          'Media belum dapat dibaca. Periksa izin dan penyimpanan lalu coba lagi.',
+      };
+    } on Exception {
+      if (revision == _revision) error = 'Hasil belum dapat dibaca. Coba lagi.';
+    } on TypeError {
+      if (revision == _revision) error = 'Data hasil tidak lengkap. Coba lagi.';
+    } finally {
+      if (revision == _revision) {
+        loading = running = publishing = false;
+        pendingAction = null;
+        notifyListeners();
+      }
+    }
+  }
+}
