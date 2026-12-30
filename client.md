@@ -1,6 +1,6 @@
 # Lega — kebutuhan pengguna
 
-**Status 30 Desember 2026** · Lega V1 tersedia untuk uji lokal, versi `1.0.0+1`. Pemeriksaan otomatis terakhir lulus: 73 tes Flutter, 9 pemeriksaan JVM, 7 skrip SQLite, audit privasi APK, serta build debug dan rilis. APK debug 172 MiB dan rilis 77 MiB. Git commit dan tag `v1.0.0` sudah dibuat lokal; push dan GitHub Release masih menunggu akses tulis ke repositori. Uji langsung di HP Android 11 juga masih tertunda. APK rilis ditandatangani dengan kunci debug, jadi bukan untuk distribusi produksi. Nama produk yang tampil adalah Lega; nama workspace lama MyCleaningMemories dan package internal tetap dipakai.
+**Status 30 Desember 2026** · Lega V1 tersedia untuk uji lokal, versi `1.0.0+1`. Pemeriksaan otomatis terakhir lulus: 73 tes Flutter, 9 pemeriksaan JVM, 7 skrip SQLite, audit privasi APK, serta build debug dan rilis. APK debug 172 MiB dan rilis 77 MiB. Commit `8ee7135`, tag `v1.0.0`, dan GitHub Release sudah tersedia di [ackmad/Lega](https://github.com/ackmad/Lega/releases/tag/v1.0.0). Uji langsung di HP Android 11 masih tertunda. APK rilis ditandatangani dengan kunci debug, jadi bukan untuk distribusi produksi. Nama produk yang tampil adalah Lega; nama workspace lama MyCleaningMemories dan package internal tetap dipakai.
 
 > Saya ingin melihat foto mana yang layak saya periksa lebih dulu, tahu kenapa foto itu muncul, lalu memilih sendiri apa yang boleh dibersihkan. Kalau suatu file meragukan, biarkan saya menyimpannya.
 

@@ -13,7 +13,7 @@ Aplikasi Android lokal untuk membantu meninjau foto, video, dokumen, dan penggun
 
 Pemeriksaan otomatis terakhir lulus: 73 tes Flutter, 9 pemeriksaan JVM, 7 skrip SQLite, audit privasi APK, serta build Gradle debug dan rilis secara offline. Peringatan build rilis menyebut `android/app/proguard-rules.pro` tidak tersedia; build tetap lulus dan peringatan itu masih perlu ditinjau.
 
-Tag `v1.0.0` dan release notes sudah disiapkan di source. APK belum muncul di halaman Releases karena akses tulis ke repository masih diperlukan.
+Rilis publik: [Lega v1.0.0](https://github.com/ackmad/Lega/releases/tag/v1.0.0). Aset `app-release.apk` sudah diunggah (81.108.573 byte). Tag `v1.0.0` menunjuk ke commit awal rilis di branch `main`.
 
 ## Fitur dan privasi
 

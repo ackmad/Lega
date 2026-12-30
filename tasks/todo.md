@@ -1,6 +1,6 @@
 # Lega — checklist implementasi
 
-**Status per 30 Desember 2026** · T01–T19 sudah diimplementasikan dan lulus pemeriksaan otomatis terakhir. T01–T02 berstatus `[x]`; T03–T19 tetap `[ ]` sampai penerimaan langsung di HP Android 11. Verifikasi terakhir: 73 tes Flutter, 9 pemeriksaan JVM, 7 skrip SQLite, audit privasi APK, build offline debug dan rilis. Versi Lega `1.0.0+1`, minSdk 30, targetSdk 36. APK debug 172 MiB dan rilis 77 MiB. Rilis memakai sertifikat debug. Detail dan batas uji ada pada T18–T19.
+**Status per 30 Desember 2026** · T01–T19 sudah diimplementasikan dan lulus pemeriksaan otomatis terakhir. T01–T02 berstatus `[x]`; T03–T19 tetap `[ ]` sampai penerimaan langsung di HP Android 11. Verifikasi terakhir: 73 tes Flutter, 9 pemeriksaan JVM, 7 skrip SQLite, audit privasi APK, build offline debug dan rilis. Versi Lega `1.0.0+1`, minSdk 30, targetSdk 36. APK debug 172 MiB dan rilis 77 MiB (81.108.573 byte). GitHub Release `v1.0.0` sudah terbit dengan APK rilis; APK memakai sertifikat debug. Detail dan batas uji ada pada T18–T19.
 
 Catatan build dan tes pada T01–T17 merekam keadaan saat task tersebut ditutup. Untuk artefak dan hasil terbaru, gunakan status T18–T19 di bawah.
 
@@ -8,7 +8,7 @@ Catatan build dan tes pada T01–T17 merekam keadaan saat task tersebut ditutup.
 
 **Override kebijakan izin 30 Desember 2026** · Onboarding baru meminta izin media sebelum selesai. Penolakan menahan onboarding dengan alasan dan dua aksi, coba ulang atau Pengaturan Aplikasi. Jika Android tidak akan menampilkan dialog lagi, coba ulang membuka Pengaturan Aplikasi. Akses dokumen tetap lewat pemilih SAF tersendiri di onboarding. Jangan kembalikan tombol lewati. Lihat T19.
 
-**Sisa pekerjaan V1** · Uji langsung di HP Android 11; tinjau peringatan `proguard-rules.pro`; siapkan sertifikat/keystore rilis produksi; dan tinjau README untuk publikasi. Git diinisialisasi pada `main` dengan commit `1493957` dan tag lokal `v1.0.0`. Remote `origin` sudah diatur ke `https://github.com/ackmad/Lega.git`, tetapi akun GitHub aktif memiliki `pull` saja dan tidak memiliki `push`; repository push serta unggah Release menunggu akses tulis. Nama tampilan Lega sudah diterapkan; package internal tidak berubah. APK rilis memakai sertifikat debug dan jangan dipublikasikan sebagai rilis produksi.
+**Sisa pekerjaan V1** · Uji langsung di HP Android 11; tinjau peringatan `proguard-rules.pro`; siapkan sertifikat/keystore rilis produksi. README publik sudah diperbarui. Commit `8ee7135` dan tag `v1.0.0` ada di branch `main` pada `https://github.com/ackmad/Lega`; GitHub Release tersedia di `https://github.com/ackmad/Lega/releases/tag/v1.0.0` dengan APK rilis 81.108.573 byte. Nama tampilan Lega sudah diterapkan; package internal tidak berubah. APK rilis memakai sertifikat debug dan jangan dipublikasikan sebagai rilis produksi.
 
 Pada sesi baru, baca `AGENTS.md`, `client.md`, `desain.md`, `tasks/plan.md`, lalu `tasks/todo.md` secara berurutan sebelum mengubah kode. Kerjakan satu task sesuai urutan dan ketergantungannya. Centang tugas hanya bila syarat dan uji terkait sudah terpenuhi. Sertakan bukti ringkas berupa perubahan, perintah atau perangkat, hasil, serta keterbatasan. Semua nama folder dan ukuran pekerjaan di bawah adalah perkiraan.
 

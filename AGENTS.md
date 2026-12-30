@@ -2,7 +2,7 @@
 
 Dokumen ini menjadi panduan proyek untuk sesi dan agent yang mengerjakan aplikasi Lega (workspace lama bernama MyCleaningMemories). Semua skill dari luar proyek adalah rujukan yang dipakai secara selektif. Skill tidak memberi izin untuk memasang tool, mengakses jaringan, menghapus data, atau memperluas tugas.
 
-**Status proyek · 30 Desember 2026** — Implementasi T01–T19 dan pemeriksaan otomatis selesai. T01–T02 berstatus selesai; T03–T19 tetap belum dicentang sampai uji penerimaan langsung di HP Android 11. Build Lega `1.0.0+1` lulus. APK debug 172 MiB dan rilis 77 MiB. Git diinisialisasi pada `main`; commit dan tag `v1.0.0` tersedia lokal. Akun GitHub aktif hanya memiliki akses baca ke `ackmad/Lega`, sehingga push dan unggah Release menunggu akses tulis. APK rilis memakai sertifikat debug, sehingga belum untuk distribusi produksi. Peringatan `proguard-rules.pro` dan pemeriksaan perangkat masih terbuka. Hasil lengkap ada di `tasks/todo.md`.
+**Status proyek · 30 Desember 2026** — Implementasi T01–T19 dan pemeriksaan otomatis selesai. T01–T02 berstatus selesai; T03–T19 tetap belum dicentang sampai uji penerimaan langsung di HP Android 11. Build Lega `1.0.0+1` lulus. APK debug 172 MiB dan rilis 77 MiB. Git diinisialisasi pada `main`; commit `8ee7135` dan tag `v1.0.0` sudah didorong ke GitHub. GitHub Release `v1.0.0` terbit dengan aset APK rilis 81.108.573 byte. APK rilis memakai sertifikat debug, sehingga belum untuk distribusi produksi. Peringatan `proguard-rules.pro` dan pemeriksaan perangkat masih terbuka. Hasil lengkap ada di `tasks/todo.md`.
 
 ## Ringkasan proyek
 
