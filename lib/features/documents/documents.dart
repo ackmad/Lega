@@ -268,6 +268,7 @@ class _Page {
           ? 'Sumber disamarkan'
           : data['source'] as String,
       tree = data['tree'] as bool,
+      pauseReason = data['pauseReason'] as String?,
       ready = data['ready'] as bool,
       state =
           data['state'] as String? ??
@@ -296,6 +297,7 @@ class _Page {
       throw const FormatException();
   }
   final String session, source;
+  final String? pauseReason;
   final bool masked;
   final String? item;
   final bool tree, ready;
@@ -777,11 +779,20 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
             child: Text(switch (pending) {
               'pause' => 'Menjeda dan menyimpan progres…',
               'cancel' => 'Membatalkan pemindaian…',
-              _ => busy ? 'Memeriksa dokumen lokal' : 'Pemindaian dijeda',
+              _ =>
+                busy
+                    ? 'Memeriksa dokumen lokal'
+                    : data.pauseReason == 'low_battery'
+                    ? 'Baterai rendah. Sambungkan pengisi daya untuk melanjutkan.'
+                    : 'Pemindaian dijeda',
             }),
           ),
           const Text('Total belum diketahui'),
-          if (busy) ScanItemLabel(masked: data.masked, item: data.item),
+          if (busy)
+            ScanItemLabel(
+              masked: data.masked || backgroundServiceActive,
+              item: data.item,
+            ),
           if (!busy)
             FilledButton(
               onPressed: () => _load(method: 'batch'),

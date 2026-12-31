@@ -29,7 +29,7 @@ def check_manifest(manifest, release):
     required = {'android.permission.'+name for name in (
         'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO',
         'READ_MEDIA_VISUAL_USER_SELECTED', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC',
-        'POST_NOTIFICATIONS', 'WAKE_LOCK')}
+        'POST_NOTIFICATIONS', 'WAKE_LOCK', 'PACKAGE_USAGE_STATS', 'QUERY_ALL_PACKAGES')}
     allowed = required | {package+'.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'}
     actual = {p.get(android+'name') for p in permissions}
     assert required <= actual, f'Missing permissions: {required - actual}'

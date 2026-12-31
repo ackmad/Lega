@@ -184,10 +184,14 @@ internal class ScanStore(private val db: SQLiteDatabase) {
         db.delete("files", "session=?", arrayOf(id))
     }
 
-    fun resume(id: String, changed: List<ScanSource>) = db.atomic {
+    fun resume(id: String, changed: List<ScanSource>, refreshed: List<ScanSource> = emptyList()) = db.atomic {
         val current = state(id) ?: throw IllegalStateException("scan_missing")
         check(current in setOf("running", "paused", "pause_requested"))
-        if (changed.isNotEmpty()) {
+        if (changed.isNotEmpty() || refreshed.any { fresh ->
+            !fresh.complete && progress(id).sources.any {
+                it.volume == fresh.volume && it.video == fresh.video && it.complete
+            }
+        }) {
             duplicates.discard(id)
             similar.discard(id)
             receipts.discard(id)
@@ -196,6 +200,12 @@ internal class ScanStore(private val db: SQLiteDatabase) {
             db.delete("files", "session=? AND volume=? AND video=?",
                 arrayOf(id, source.volume, if (source.video) "1" else "0"))
             insertSource(id, source)
+        }
+        for (source in refreshed) {
+            // The verified prefix and its cursor stay intact.
+            db.execSQL("""UPDATE scan_sources SET generation=?,complete=? WHERE session=? AND volume=? AND video=?""",
+                arrayOf<Any>(source.generation, if (source.complete) 1 else 0, id, source.volume,
+                    if (source.video) 1 else 0))
         }
         db.execSQL("UPDATE scan_sessions SET state='running' WHERE session=? AND state=?",
             arrayOf(id, current))

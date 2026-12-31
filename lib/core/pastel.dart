@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'app_theme.dart';
+export 'scan_visual.dart';
 
 class BrandHeader extends StatelessWidget {
   const BrandHeader({super.key, this.actions = const [], this.title = 'Lega'});
@@ -18,7 +19,7 @@ class BrandHeader extends StatelessWidget {
             if (title == 'Lega')
               Image.asset(
                 'assets/branding/logo_horizontal.png',
-                width: 132,
+                width: 136,
                 height: 44,
                 fit: BoxFit.contain,
                 semanticLabel: 'Logo Lega Pembersih Memori',
@@ -404,140 +405,4 @@ class LayerArt extends StatelessWidget {
       ),
     );
   }
-}
-
-class ScanVisual extends StatelessWidget {
-  const ScanVisual({
-    super.key,
-    required this.value,
-    required this.paused,
-    this.processed = 0,
-  });
-  final int processed;
-  final double? value;
-  final bool paused;
-  @override
-  Widget build(BuildContext context) {
-    final still = MediaQuery.disableAnimationsOf(context) || paused;
-    return Center(
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Row(
-          children: [
-            SizedBox.square(
-              dimension: 152,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Positioned.fill(
-                    child: _ProgressArc(
-                      value: value,
-                      processed: processed,
-                      still: still,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 116,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        paused
-                            ? 'Dijeda'
-                            : value == null
-                            ? 'Memindai'
-                            : '${(value! * 100).floor()}%',
-                        style: TextStyle(
-                          fontSize: value == null || paused ? 19 : 32,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            LayerArt(scanning: true, paused: paused),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ProgressArc extends StatefulWidget {
-  const _ProgressArc({
-    required this.value,
-    required this.processed,
-    required this.still,
-  });
-  final double? value;
-  final int processed;
-  final bool still;
-  @override
-  State<_ProgressArc> createState() => _ProgressArcState();
-}
-
-class _ProgressArcState extends State<_ProgressArc> {
-  double turns = 1;
-  @override
-  void didUpdateWidget(_ProgressArc oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // Move the unknown-total arc only when another real batch arrives.
-    if (!widget.still &&
-        widget.value == null &&
-        widget.processed != oldWidget.processed)
-      turns += .25;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final target = widget.value ?? turns;
-    return TweenAnimationBuilder<double>(
-      key: ValueKey((widget.still, widget.value == null)),
-      tween: Tween(
-        begin: widget.still
-            ? target
-            : widget.value == null
-            ? target - 1
-            : 0,
-        end: target,
-      ),
-      duration: widget.still
-          ? Duration.zero
-          : const Duration(milliseconds: 350),
-      builder: (_, v, __) =>
-          CustomPaint(painter: _Ring(widget.value == null ? null : v, v)),
-    );
-  }
-}
-
-class _Ring extends CustomPainter {
-  _Ring(this.value, this.turn);
-  final double? value;
-  final double turn;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(10);
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 10
-      ..strokeCap = StrokeCap.round
-      ..color = AppColors.border;
-    canvas.drawOval(rect, p);
-    p.shader = const LinearGradient(
-      colors: [Color(0xFF34D399), Color(0xFF38BDF8)],
-    ).createShader(rect);
-    canvas.drawArc(
-      rect,
-      -math.pi / 2 + (value == null ? turn * 2 * math.pi : 0),
-      2 * math.pi * (value ?? .23),
-      false,
-      p,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_Ring old) => old.turn != turn || old.value != value;
 }

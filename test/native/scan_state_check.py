@@ -72,6 +72,17 @@ with tempfile.TemporaryDirectory(prefix='lega-scan-state-') as directory:
     db.commit()
     assert db.execute("SELECT last_id,processed FROM scan_sources WHERE session='staging'").fetchone() == (4,2)
 
+    # Refresh a changed MediaStore generation without discarding a verified prefix.
+    db.execute("UPDATE scan_sources SET generation=?,complete=? WHERE session=? AND volume=? AND video=?",
+               (9,0,'staging','primary',0))
+    db.commit()
+    db.close()
+    db = sqlite3.connect(path)
+    db.execute(transition, ('paused','staging','running'))
+    db.execute(transition, ('running','staging','paused'))
+    assert db.execute("SELECT last_id,processed,generation FROM scan_sources WHERE session='staging'").fetchone() == (4,2,9)
+    assert db.execute("SELECT COUNT(*) FROM files WHERE session='staging'").fetchone() == (1,)
+
     # Cancel drops only staging media and leaves the previous published result untouched.
     db.execute(transition, ('cancel_requested','staging','running'))
     db.commit()
@@ -85,6 +96,28 @@ with tempfile.TemporaryDirectory(prefix='lega-scan-state-') as directory:
     assert db.execute("SELECT state FROM scan_sessions WHERE session='staging'").fetchone()[0] == 'cancelled'
     assert db.execute("SELECT COUNT(*) FROM files WHERE session='staging'").fetchone()[0] == 0
     assert db.execute("SELECT name FROM files WHERE session='published'").fetchone()[0] == 'kept.jpg'
+
+    # A halfway checkpoint survives closing the database and a generation refresh.
+    db.execute("INSERT INTO scan_sessions VALUES(2,'halfway','partial','running')")
+    db.execute("INSERT INTO scan_sources(session,volume,video,version,generation) "
+               "VALUES('halfway','primary',0,'v1',10)")
+    for media_id in range(1, 51):
+        db.execute("INSERT INTO files(session,volume,media_id,video,uri,generation) VALUES(?,?,?,?,?,?)",
+                   ('halfway','primary',media_id,0,f'content://fixture/{media_id}',media_id))
+    db.execute(save_batch, (50,0,50,0,'halfway','primary',0))
+    db.execute(transition, ('paused','halfway','running'))
+    db.commit()
+    db.close()
+    db = sqlite3.connect(path)
+    assert db.execute("SELECT last_id,processed FROM scan_sources WHERE session='halfway'").fetchone() == (50,50)
+    db.execute("UPDATE scan_sources SET generation=?,complete=? WHERE session=? AND volume=? AND video=?",
+               (11,0,'halfway','primary',0))
+    db.execute(transition, ('running','halfway','paused'))
+    assert db.execute("SELECT last_id,processed FROM scan_sources WHERE session='halfway'").fetchone() == (50,50)
+    assert db.execute("SELECT COUNT(*) FROM files WHERE session='halfway'").fetchone()[0] == 50
+    db.execute(save_batch, (51,0,1,0,'halfway','primary',0))
+    db.commit()
+    assert db.execute("SELECT last_id,processed FROM scan_sources WHERE session='halfway'").fetchone() == (51,51)
 
     # SAF checkpoint semantics: complete directories remain committed across pause/resume.
     db.execute("INSERT INTO source(slot,session,root,tree,processed,skipped,state) "

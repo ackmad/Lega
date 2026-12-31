@@ -6,6 +6,7 @@ import '../../core/android_app_service.dart';
 import '../../core/app_theme.dart';
 import '../../core/pastel.dart';
 import '../../core/storage_stats.dart';
+import '../cache_apps/cache_apps_page.dart';
 import '../documents/documents.dart';
 import '../inventory/inventory_results.dart';
 import '../inventory/media_inventory.dart';
@@ -491,6 +492,26 @@ class _StorageHomePageState extends State<StorageHomePage>
                 Text('Sistem', style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 10),
                 _cacheSettingsCard(context),
+                const SizedBox(height: 22),
+                Center(
+                  child: Column(
+                    children: [
+                      Image.asset(
+                        'assets/branding/logo_horizontal.png',
+                        width: 124,
+                        height: 40,
+                        fit: BoxFit.contain,
+                        semanticLabel: 'Logo Lega Pembersih Memori',
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Versi 2.2.0+5 · Android 11+ · 100% Lokal',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -561,11 +582,15 @@ class _StorageHomePageState extends State<StorageHomePage>
       iconColor: AppColors.info,
       actionIcon: Icons.open_in_new_rounded,
       cache: true,
-      title: 'Cache aplikasi lain',
-      message:
-          'Buka Pengaturan Android, pilih aplikasi, lalu pilih Hapus cache. Nama menu dapat berbeda menurut perangkat. Jangan pilih Hapus data.',
-      actionLabel: 'Buka Pengaturan Android',
-      onPressed: () => _openSystemSettings(widget.appService.openCacheSettings),
+      title: 'Cache Aplikasi',
+      message: 'Tinjau ukuran cache dan buka Info Aplikasi secara berurutan.',
+      actionLabel: 'Buka Cache Aplikasi',
+      onPressed: () async {
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const CacheAppsPage()));
+        if (mounted) _readStorageStats();
+      },
     );
   }
 

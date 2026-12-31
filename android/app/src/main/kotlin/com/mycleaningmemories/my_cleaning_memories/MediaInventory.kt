@@ -514,10 +514,26 @@ internal class MediaInventory(private val context: Context) {
         } else {
             val saved = current(scope, session)
             if (resume) {
-                val changed = saved.changedSources(sources(scope))
+                val latest = sources(scope)
+                val candidates = saved.changedSources(latest)
+                val refreshed = candidates.filter { fresh ->
+                    val old = saved.sources.find { it.volume == fresh.volume && it.video == fresh.video }
+                    scope.access == "full" && old != null && old.version == fresh.version &&
+                        prefixUnchanged(saved.session, old)
+                }.map { fresh ->
+                    val old = saved.sources.first { it.volume == fresh.volume && it.video == fresh.video }
+                    val hasNew = old.complete && query(old, arrayOf(Columns._ID), "${Columns._ID} > ?",
+                        arrayOf(old.lastId.toString())).use { it.moveToFirst() }
+                    fresh.copy(lastId = old.lastId, complete = old.complete && !hasNew)
+                }
+                // MediaStore can change while the prefix is being checked.
+                if (latest != sources(scope)) throw SourceChanged()
+                val refreshedKeys = refreshed.map { it.volume to it.video }.toSet()
+                val changed = candidates.filter { (it.volume to it.video) !in refreshedKeys }
                 restarted = changed.isNotEmpty()
                 requireCurrent(scope, requestEpoch)
-                store.resume(session, changed)
+                store.resume(session, changed, refreshed)
+                ScanPauseReason.clear(context, session)
                 ScanForegroundService.dismissCheckpoint(context,"media",session)
                 active = session
                 store.progress(session)
@@ -594,7 +610,9 @@ internal class MediaInventory(private val context: Context) {
     }
 
     private fun progressResponse(progress: ScanProgress): Map<String, Any> {
-        if (progress.next != null) return progress.response()
+        val reason = ScanPauseReason.read(context, progress.session)
+        val response = progress.response() + if (reason != null) mapOf("pauseReason" to reason) else emptyMap()
+        if (progress.next != null) return response
         val status = store.duplicates.status(progress.session)
         val complete = status != null && status.getValue("hashChecked") == status.getValue("hashTotal")
         val visual = if (complete) store.similar.status(progress.session) else null
@@ -606,8 +624,35 @@ internal class MediaInventory(private val context: Context) {
             ocr == null || ocr["ocrChecked"] != ocr["ocrTotal"] -> "receipts"
             else -> "verify"
         }
-        return progress.response() + status.orEmpty() + visual.orEmpty() + ocr.orEmpty() +
+        return response + status.orEmpty() + visual.orEmpty() + ocr.orEmpty() +
             mapOf("stage" to stage, "ready" to (stage == "verify"))
+    }
+
+    private fun prefixUnchanged(session: String, source: ScanSource): Boolean {
+        val expected = db.rawQuery(
+            "SELECT COUNT(*) FROM files WHERE session=? AND volume=? AND video=?",
+            arrayOf(session, source.volume, if (source.video) "1" else "0"),
+        ).use { it.moveToFirst(); it.getLong(0) }
+        var last = -1L
+        var checked = 0L
+        while (true) {
+            val versions = linkedMapOf<Long, Long?>()
+            val where = "${Columns._ID} > ? AND ${Columns._ID} <= ${source.lastId}"
+            query(source, arrayOf(Columns._ID, Columns.GENERATION_MODIFIED), where,
+                arrayOf(last.toString())).use { cursor ->
+                while (versions.size < BATCH && cursor.moveToNext()) {
+                    val id = cursor.number(Columns._ID) ?: return false
+                    if (id <= last) return false
+                    last = id
+                    versions[id] = cursor.number(Columns.GENERATION_MODIFIED)
+                }
+            }
+            if (versions.isEmpty()) break
+            checked += versions.size
+            if (checked > expected || store.reusableIds(session, source, versions).size != versions.size)
+                return false
+        }
+        return checked == expected
     }
 
     private fun checkDuplicates(progress: ScanProgress, scope: MediaScope, requestEpoch: Long) {

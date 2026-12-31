@@ -253,6 +253,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    expect(find.bySemanticsLabel('Logo Lega Pembersih Memori'), findsOneWidget);
     expect(find.text('Penyimpanan'), findsOneWidget);
     expect(find.text('98,0 GB'), findsWidgets);
 
@@ -262,7 +263,18 @@ void main() {
 
     await tester.tap(find.text('Pengaturan').first);
     await tester.pumpAndSettle();
-    expect(find.text('Cache aplikasi lain'), findsOneWidget);
+    expect(find.text('Cache Aplikasi'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Versi 2.2.0+5 · Android 11+ · 100% Lokal'),
+      200,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Versi 2.2.0+5 · Android 11+ · 100% Lokal'),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Logo Lega Pembersih Memori'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('denied media access does not hide actual storage capacity', (
@@ -303,7 +315,7 @@ void main() {
     expect(find.text('Pindai penyimpanan'), findsNothing);
   });
 
-  testWidgets('cache settings return triggers a fresh storage measurement', (
+  testWidgets('returning from the cache page refreshes storage measurement', (
     tester,
   ) async {
     var reads = 0;
@@ -323,7 +335,6 @@ void main() {
         .setMockMethodCallHandler(appChannel, (call) async {
           return switch (call.method) {
             'getMediaAccess' => 'denied',
-            'openCacheSettings' => true,
             'consumeScanLaunch' => null,
             'getBackgroundScanState' => {'active': false},
             _ => false,
@@ -342,13 +353,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(reads, 1);
 
-    await tester.ensureVisible(find.text('Buka Pengaturan Android').first);
+    const cacheChannel = MethodChannel('com.mycleaningmemories/cache_apps');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(cacheChannel, (call) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(cacheChannel, null));
+    await tester.ensureVisible(find.text('Buka Cache Aplikasi').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Buka Pengaturan Android').first);
+    await tester.tap(find.text('Buka Cache Aplikasi').first);
     await tester.pumpAndSettle();
+    expect(find.text('Aktifkan Akses Penggunaan'), findsOneWidget);
     availableBytes = 97 * 1024 * 1024 * 1024;
-
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pageBack();
     await tester.pumpAndSettle();
 
     expect(reads, 2);

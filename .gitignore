@@ -33,6 +33,7 @@ migrate_working_dir/
 /build/
 **/build/
 **/.gradle/
+**/.kotlin/
 **/local.properties
 **/key.properties
 **/*.keystore

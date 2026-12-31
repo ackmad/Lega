@@ -38,7 +38,7 @@ class IntroPage extends StatelessWidget {
                   children: [
                     const BrandHeader(),
                     Padding(
-                      padding: const EdgeInsets.only(left: 44),
+                      padding: const EdgeInsets.only(left: 4, top: 2),
                       child: Text(
                         'Kenangan Rapi, HP Lega',
                         style: Theme.of(context).textTheme.labelMedium,

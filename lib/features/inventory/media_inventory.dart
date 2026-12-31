@@ -248,6 +248,7 @@ class ScanProgress {
       processed = data['processed'] as int,
       reused = data['reused'] as int? ?? 0,
       stage = data['stage'] as String?,
+      pauseReason = data['pauseReason'] as String?,
       masked = data['mask'] == true,
       item = data['mask'] == false ? data['item'] as String? : null,
       skipped =
@@ -311,7 +312,7 @@ class ScanProgress {
       hashTotal,
       visualTotal,
       visualChecked;
-  final String? stage, item;
+  final String? stage, item, pauseReason;
   final bool ready, masked;
   final int? skipped;
   final int visualFailed;

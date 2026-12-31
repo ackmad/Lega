@@ -114,6 +114,7 @@ internal class LocalDocuments(private val context: Context) {
                 if (!it.moveToFirst()) return@use null
                 val source = Source(it.text("session")!!, it.text("root")!!, it.number("tree") == 1L)
                 verify(source,background=true)
+                val reason = ScanPauseReason.read(context, source.session)
                 mapOf(
                     "session" to source.session,
                     "tree" to (it.number("tree") == 1L),
@@ -121,7 +122,7 @@ internal class LocalDocuments(private val context: Context) {
                     "skipped" to (it.number("skipped") ?: 0L),
                     "state" to it.text("state")!!,
                     "ready" to (it.text("state") == "complete"),
-                )
+                ) + if (reason != null) mapOf("pauseReason" to reason) else emptyMap()
             }
         }
     }
@@ -146,6 +147,7 @@ internal class LocalDocuments(private val context: Context) {
                 verify(sourceAndState.first,background=true)
                 db.execSQL("UPDATE source SET state=? WHERE slot=1 AND session=? AND state=?",
                     arrayOf(target,session,sourceAndState.second))
+                if (target == "running" || target == "cancelled") ScanPauseReason.clear(context, session)
                 if (target == "cancelled") db.delete("pending",null,null)
                 scanItem.clear()
             }
@@ -397,7 +399,11 @@ internal class LocalDocuments(private val context: Context) {
                 "processed" to it.number("processed")!!,"skipped" to it.number("skipped")!!,
                 "state" to it.text("state")!!,"ready" to (it.text("state") == "complete"))
         }
-        if (state["ready"] != true) return state + scanItem.fields(source.session,"documents")
+        if (state["ready"] != true) {
+            val reason = ScanPauseReason.read(context, source.session)
+            return state + scanItem.fields(source.session,"documents") +
+                if (reason != null) mapOf("pauseReason" to reason) else emptyMap()
+        }
         scanItem.clear()
         val kind = call.argument<String>("kind") ?: "all"
         val size = call.argument<String>("size") ?: "all"

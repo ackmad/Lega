@@ -277,6 +277,34 @@ void main() {
   };
 
   testWidgets(
+    'restored low battery checkpoint resumes the same session at halfway',
+    (tester) async {
+      saved = {
+        ...checkpoint(50),
+        'state': 'paused',
+        'pauseReason': 'low_battery',
+      };
+      final nextBatch = Completer<Object?>();
+      await open(tester, (call) async {
+        if (call.method == 'readBatch') {
+          final args = call.arguments as Map;
+          expect(args['session'], 's1');
+          expect(args['resume'], true);
+          return nextBatch.future;
+        }
+        return {...page(), 'images': 50};
+      });
+      await tap(tester, 'Hasil');
+      expect(find.text('Baterai rendah'), findsOneWidget);
+      expect(find.textContaining('50 media diperiksa'), findsOneWidget);
+      await tap(tester, 'Lanjutkan pemindaian');
+      nextBatch.complete({...checkpoint(51), 'ready': true});
+      await tester.pumpAndSettle();
+      expect(find.text('Pemindaian selesai.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'pause waits for the in-flight batch and resumes the saved session',
     (tester) async {
       final batch = Completer<Object?>();
@@ -428,7 +456,7 @@ void main() {
             .value,
         0.5,
       );
-      expect(find.textContaining('pribadi.jpg'), findsOneWidget);
+      expect(find.textContaining('pribadi.jpg'), findsNothing);
       expect(calls.where((c) => c.method == 'getScanState'), isEmpty);
       expect(appCalls.where((c) => c.method == 'startBackgroundScan'), isEmpty);
       masked = true;

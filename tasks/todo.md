@@ -1,6 +1,6 @@
 # Lega — checklist implementasi
 
-**Lega 2.1.0+4** · T28 bar kapasitas dan T29 branding/build/audit lulus; commit, push dan GitHub Release dicatat setelah publikasi. Pemasangan RMX2101 menunggu koneksi ADB. Lihat [catatan rilis](../release-notes-v2.1.0.md).
+**Lega 2.2.0+5** · T30–T32 mencakup pemulihan scan, tampilan Pemindaian dan antrean Cache Aplikasi. Lihat [catatan rilis](../release-notes-v2.2.0.md). Pengujian langsung fitur baru pada RMX2101 masih tertunda.
 
 **Rilis v1.1 per 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 bertanda `[x]`. T03–T19 tetap `[ ]` sampai uji penerimaan di perangkat.
 
@@ -300,3 +300,18 @@ Pekerjaan ini memperluas V1 tanpa redesign. Rencana, keputusan platform, urutan 
 
 - [ ] **T29 · Ikon, logo horizontal, build dan rilis v2.1.0**
   Ikon dan logo dari lampiran pengguna sudah dikemas pada `assets/branding/`. Android menyediakan launcher PNG semua density dan adaptive icon berlatar putih. `BrandHeader` memakai logo horizontal pada Perkenalan dan Beranda. Versi `2.1.0+4`. `dart format --set-exit-if-changed lib test`, `flutter analyze --no-pub`, 88 tes Flutter, Gradle offline debug/release, serta `python3 test/privacy_check.py` lulus. APK release 98.561.083 byte, SHA-256 `f04a1bc5a7269317aa08527ffddc4343cb659fb0946534de11a79a51f6236827`, sertifikat Android Debug. ADB kosong, jadi pemasangan RMX2101 belum teruji. Lengkapi setelah commit/tag/push/rilis tanpa memasukkan folder preview.
+
+- [x] **T30 · Pemulihan scan dan baterai kritis**
+  Saat generasi MediaStore berubah, periksa ulang ID dan generasi baris yang sudah tersimpan. Pertahankan cursor jika cocok, lanjutkan sumber yang mendapat file baru, dan ulangi sumber yang berubah pada baris tersimpan. Service menjeda pada baterai 0–5% yang tidak sedang diisi dan menyimpan alasan untuk UI.
+  `dart format --set-exit-if-changed lib test`, `flutter analyze --no-pub`, 89 tes Flutter, `python3 test/native/scan_state_check.py` dan Gradle offline `:app:compileDebugKotlin` lulus. Tes meliputi checkpoint 50 baris setelah database dibuka ulang dan permintaan resume sesi yang sama. Kondisi baterai rendah serta penghentian proses pada RMX2101 masih perlu diuji langsung.
+
+- [x] **T31 · Tampilan lingkaran Pemindaian**
+  `scan_visual.dart` menampilkan progres terukur atau indikator tanpa persentase ketika total belum diketahui. Ikon media bergerak di luar ring saat aktif, berhenti saat dijeda atau pengurangan animasi. `inventory_results.dart` memperbarui header, status kategori dan kontrol. `documents.dart` memakai visual yang sama dan menyamarkan label saat layanan background aktif. Logika checkpoint dan proteksi baterai tidak diubah.
+  `dart format lib test` dan pemeriksaan format ulang lulus, `flutter analyze --no-pub` tanpa temuan, `flutter test --no-pub -r expanded` lulus 91/91. Tes widget mencakup gerakan, jeda, pengurangan animasi dan total tidak diketahui di layar sempit. Kelancaran di HP asli belum diukur.
+
+- [x] **T32 · Antrean Cache Aplikasi**
+  `CacheAppsChannel.kt` membaca statistik dan ikon aplikasi pada thread pekerja serta membuka Pengaturan Android. Layar `lib/features/cache_apps/` mengurutkan cache, menyimpan ukuran sebelum membuka Info Aplikasi, lalu memeriksa ulang saat kembali. Hanya penurunan terukur yang menyelesaikan langkah; label bersih memerlukan hasil nol.
+  Format dan analisis Flutter lulus, 94 tes Flutter lulus termasuk pemulihan antrean dan kembali dari Pengaturan. Gradle offline `:app:assembleDebug :app:assembleRelease` serta `python3 test/privacy_check.py` lulus untuk kedua APK. Audit mengizinkan dua izin baru dan tetap menolak INTERNET serta MANAGE_EXTERNAL_STORAGE. Uji langsung izin Akses Penggunaan, tampilan ikon dan tindakan Hapus cache masih diperlukan pada perangkat.
+
+- [x] **T33 · Rilis 2.2.0+5**
+  Versi, label versi UI, dan catatan rilis diperbarui. Format serta analisis Flutter lulus, 94/94 tes lulus. Gradle offline membangun APK debug dan release, dan `python3 test/privacy_check.py` lulus untuk keduanya. APK release memakai sertifikat Android Debug. Uji langsung fitur baru pada perangkat masih tertunda.

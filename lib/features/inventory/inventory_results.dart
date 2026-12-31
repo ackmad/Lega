@@ -46,19 +46,22 @@ class InventoryResults extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                BrandHeader(
-                  title: scanning && onOpenScan == null
-                      ? 'Pemindaian'
-                      : 'Hasil pindai',
-                  actions: [
-                    if (!scanning && inventory.allowed && page != null)
-                      IconButton(
-                        tooltip: 'Pindai ulang',
-                        onPressed: inventory.busy ? null : onScan,
-                        icon: const Icon(Icons.refresh_rounded),
-                      ),
-                  ],
-                ),
+                if (scanning && onOpenScan == null)
+                  _ScanHeader(inventory: inventory)
+                else
+                  BrandHeader(
+                    title: scanning && onOpenScan == null
+                        ? 'Pemindaian'
+                        : 'Hasil pindai',
+                    actions: [
+                      if (!scanning && inventory.allowed && page != null)
+                        IconButton(
+                          tooltip: 'Pindai ulang',
+                          onPressed: inventory.busy ? null : onScan,
+                          icon: const Icon(Icons.refresh_rounded),
+                        ),
+                    ],
+                  ),
                 const SizedBox(height: 14),
                 if (!inventory.running) const DocumentScanStatus(),
                 if (inventory.report case final report?)
@@ -297,7 +300,32 @@ class _ScanControls extends StatelessWidget {
         ScanVisual(
           value: fraction,
           paused: inventory.paused,
+          active: !inventory.publishing && current?.ready != true,
           processed: current?.processed ?? 0,
+          status: inventory.paused
+              ? current?.pauseReason == 'low_battery'
+                    ? 'Baterai rendah'
+                    : 'Dijeda'
+              : inventory.publishing
+              ? 'Memeriksa hasil'
+              : 'Sedang memindai…',
+          countLabel: counts == null
+              ? '${current?.processed ?? 0} file diperiksa'
+              : '${formatScanCount(counts.$1)} / ${formatScanCount(counts.$2)} ${counts.$3}',
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.center,
+          child: StatusPill(
+            switch (current?.stage) {
+              'duplicates' => 'Duplikat',
+              'similar' || 'matching' => 'Foto mirip',
+              'receipts' => 'Bukti transfer',
+              _ => 'Foto & Video',
+            },
+            caution: inventory.paused,
+            icon: inventory.paused ? Icons.pause_rounded : Icons.search_rounded,
+          ),
         ),
         const SizedBox(height: 12),
         Panel(
@@ -338,7 +366,10 @@ class _ScanControls extends StatelessWidget {
                 if (current.stage == 'similar' && current.visualFailed > 0)
                   Text('${current.visualFailed} gambar gagal diperiksa'),
                 if (!inventory.paused && !inventory.publishing)
-                  ScanItemLabel(masked: current.masked, item: current.item),
+                  ScanItemLabel(
+                    masked: current.masked || inventory.backgroundServiceActive,
+                    item: current.item,
+                  ),
                 if (current.reused > 0)
                   Text('Metadata ${current.reused} file masih sesuai.'),
               ],
@@ -349,7 +380,9 @@ class _ScanControls extends StatelessWidget {
         if (!inventory.publishing) ...[
           const SizedBox(height: 6),
           Text(
-            inventory.paused
+            inventory.paused && current?.pauseReason == 'low_battery'
+                ? 'Baterai rendah. Progres tersimpan. Sambungkan pengisi daya untuk melanjutkan.'
+                : inventory.paused
                 ? 'Lanjutkan dari data yang tersimpan atau batalkan tanpa mengubah file asli.'
                 : current?.stage == 'duplicates'
                 ? 'Jeda dan batal berlaku setelah kelompok file ini selesai dibaca. Video besar bisa memerlukan waktu lebih lama.'
@@ -382,35 +415,36 @@ class _ScanControls extends StatelessWidget {
           padding: 6,
           child: Column(
             children: [
-              SettingsRow(
+              _ScanSourceRow(
                 Icons.photo_library_outlined,
                 'Foto & Video (MediaStore)',
-                subtitle: current != null && current.title != title
-                    ? current.title
-                    : null,
-                tint: AppColors.info,
+                status: inventory.paused ? 'Dijeda' : 'Inventaris media',
               ),
               const Divider(height: 1),
-              const SettingsRow(
+              _ScanSourceRow(
                 Icons.chat_bubble_outline,
                 'WhatsApp & Screenshot',
-                subtitle: 'Perkiraan dari nama dan folder',
+                status: inventory.paused && current?.stage == 'image'
+                    ? 'Dijeda'
+                    : current?.stage == 'image'
+                    ? 'Diperiksa bersama foto'
+                    : 'Dari metadata foto',
               ),
               const Divider(height: 1),
-              SettingsRow(
+              _ScanSourceRow(
                 Icons.receipt_long_outlined,
                 'Bukti Transfer (OCR Lokal)',
-                subtitle: current?.stage == 'receipts'
+                status: inventory.paused && current?.stage == 'receipts'
+                    ? 'Dijeda'
+                    : current?.stage == 'receipts'
                     ? 'Sedang diperiksa'
-                    : 'Tinjau hasil secara manual',
-                tint: AppColors.caution,
+                    : 'Tinjau manual',
               ),
               const Divider(height: 1),
-              const SettingsRow(
+              const _ScanSourceRow(
                 Icons.folder_open_rounded,
                 'Dokumen Lokal (SAF)',
-                subtitle: 'Pemindaian terpisah · Baca saja',
-                tint: AppColors.info,
+                status: 'Terpisah · Baca saja',
               ),
             ],
           ),
@@ -418,6 +452,67 @@ class _ScanControls extends StatelessWidget {
       ],
     );
   }
+}
+
+class _ScanSourceRow extends StatelessWidget {
+  const _ScanSourceRow(this.icon, this.label, {required this.status});
+  final IconData icon;
+  final String label, status;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: AppColors.teal, size: 22),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 5),
+              StatusPill(status),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ScanHeader extends StatelessWidget {
+  const _ScanHeader({required this.inventory});
+  final MediaInventory inventory;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Lega', style: Theme.of(context).textTheme.headlineSmall),
+              const Icon(Icons.eco_rounded, size: 20, color: AppColors.safe),
+              const StatusPill('100% Offline'),
+            ],
+          ),
+          TextButton(
+            onPressed: inventory.canStop ? inventory.cancel : null,
+            child: const Text('Batal'),
+          ),
+        ],
+      ),
+      Text('Pemindaian', style: Theme.of(context).textTheme.titleLarge),
+    ],
+  );
 }
 
 class ScanButton extends StatelessWidget {

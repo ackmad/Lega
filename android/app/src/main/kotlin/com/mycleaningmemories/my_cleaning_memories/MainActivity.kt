@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val scans by lazy { ScanCoordinator.get(applicationContext) }
+    private var cacheAppsChannel: CacheAppsChannel? = null
     private var picker: CompletableFuture<Intent?>? = null
     private var pickerResult: Intent? = null
     private var pickerReturned = false
@@ -148,6 +149,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        cacheAppsChannel?.close()
+        cacheAppsChannel = null
         picker?.complete(null)
         picker = null
         trashReply?.complete(trashAnswer ?: TrashAnswer.LOST)
@@ -163,6 +166,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         scans.register(flutterEngine.dartExecutor.binaryMessenger,::pickDocument,::showTrash)
+        cacheAppsChannel = CacheAppsChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         pendingScanLaunch = scanLaunch(intent) ?: pendingScanLaunch
 
         MethodChannel(

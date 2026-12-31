@@ -183,6 +183,11 @@ internal class ScanForegroundService : Service() {
                     pauseAtCheckpoint(source, requireNotNull(session), timedOut)
                     return
                 }
+                if (ScanPauseReason.batteryCritical(this)) {
+                    ScanPauseReason.lowBattery(this, requireNotNull(session))
+                    pauseAtCheckpoint(source, requireNotNull(session), false, lowBattery = true)
+                    return
+                }
                 if (progress["ready"] == true || progress["state"] == "complete") {
                     val id = requireNotNull(session)
                     coordinator.publishMedia(id)
@@ -224,7 +229,7 @@ internal class ScanForegroundService : Service() {
         }
     }
 
-    private fun pauseAtCheckpoint(source: String, session: String, timeout: Boolean) {
+    private fun pauseAtCheckpoint(source: String, session: String, timeout: Boolean, lowBattery: Boolean = false) {
         if (source == SOURCE_MEDIA) {
             coordinator.requestMediaPause(session)
             coordinator.settleMediaRequest(session)
@@ -232,7 +237,9 @@ internal class ScanForegroundService : Service() {
             coordinator.pauseDocuments(session)
         }
         outcome = "paused"
-        val text = if (timeout) {
+        val text = if (lowBattery) {
+            "Baterai rendah. Progres tersimpan."
+        } else if (timeout) {
             "Batas layanan tercapai. Progres tersimpan."
         } else {
             "Pemindaian dijeda. Progres tersimpan."
