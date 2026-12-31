@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
@@ -15,11 +17,13 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 
 /** Runs one already-authorized local scan from a user-initiated Activity or notification action. */
 internal class ScanForegroundService : Service() {
     private val coordinator by lazy { ScanCoordinator.get(applicationContext) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val checkpoint by lazy { ScanServiceCheckpoint(applicationContext) }
     private val workerLock = Any()
     @Volatile private var worker: Thread? = null
     @Volatile private var destroyed = false
@@ -32,20 +36,51 @@ internal class ScanForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastNoticeAt = 0L
     private var lastProgress: Map<String, Any> = emptyMap()
+    @Volatile private var flushRequested = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) flushRequested = true
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         createChannel(this)
+        instance = this
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenReceiver, filter)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            val route = checkpoint.read()
+            if (route == null) {
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
+            scanSource = route.source
+            scanSession = route.session
+            active = true
+            activeSource = scanSource
+            activeSession = scanSession
+            latest = null
+            pending = null
+            outcome = null
+            startForeground(NOTIFICATION_ID, makeNotification("Memulihkan checkpoint…", true),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            foreground = true
+            Log.i(TAG, "service_recreated")
+            startWorker(scanSource, scanSession, resume = true, recovering = route)
+            return START_STICKY
+        }
         val running = worker?.isAlive == true
         if (running && (intent?.action == ACTION_START || intent?.action == ACTION_RESUME ||
                 intent?.getStringExtra(EXTRA_SOURCE) != scanSource ||
                 intent.getStringExtra(EXTRA_SESSION)?.let { it != scanSession } == true)) {
-            return START_NOT_STICKY
+            return START_STICKY
         }
         when (intent?.action) {
             ACTION_START, ACTION_RESUME -> startFromIntent(intent, startId)
@@ -55,6 +90,7 @@ internal class ScanForegroundService : Service() {
                     return START_NOT_STICKY
                 }
                 if (!cancelAtBoundary) {
+                    checkpoint.control("pause")
                     pending = "pause"
                     pauseAtBoundary = true
                     showProgress("Menjeda dan menyimpan progres…", force = true)
@@ -67,6 +103,7 @@ internal class ScanForegroundService : Service() {
                 scanSession = session
                 pending = "cancel"
                 cancelAtBoundary = true
+                if (running) checkpoint.control("cancel")
                 if (worker?.isAlive == true) {
                     showProgress("Membatalkan pemindaian…", force = true)
                 } else if (!session.isNullOrBlank()) {
@@ -91,7 +128,7 @@ internal class ScanForegroundService : Service() {
             }
             else -> stopSelfResult(startId)
         }
-        return START_NOT_STICKY
+        return if (foreground) START_STICKY else START_NOT_STICKY
     }
 
     private fun startFromIntent(intent: Intent, startId: Int) {
@@ -125,6 +162,7 @@ internal class ScanForegroundService : Service() {
         pauseAtBoundary = false
         cancelAtBoundary = false
         timedOut = false
+        checkpoint.start(source, session)
         startWorker(
             source,
             session,
@@ -133,21 +171,77 @@ internal class ScanForegroundService : Service() {
         if (intent.action == ACTION_RESUME) coordinator.onScanControl?.invoke(source)
     }
 
-    private fun startWorker(source: String, session: String?, resume: Boolean) {
+    private fun startWorker(
+        source: String, session: String?, resume: Boolean,
+        recovering: ScanServiceCheckpoint.Route? = null,
+    ) {
         synchronized(workerLock) {
             if (worker?.isAlive == true) return
-            val thread = Thread({ runScan(source, session, resume) }, "lega-local-scan")
+            val thread = Thread({ runScan(source, session, resume, recovering) }, "lega-local-scan")
             worker = thread
             thread.start()
         }
     }
 
-    private fun runScan(source: String, initialSession: String?, resume: Boolean) {
+    private fun runScan(
+        source: String, initialSession: String?, resume: Boolean,
+        recovering: ScanServiceCheckpoint.Route?,
+    ) {
         var session = initialSession
         var progress = emptyMap<String, Any>()
         var firstProgress = true
         coordinator.backgroundScanStarted()
         try {
+            if (recovering != null) {
+                val saved = if (source == SOURCE_MEDIA) coordinator.mediaProgress()
+                    else coordinator.documentProgress()
+                val savedId = saved?.get("session") as? String
+                val action = ScanRecoveryPolicy.decide(
+                    savedId, session, saved?.get("state") as? String, recovering.control,
+                    ScanPauseReason.batteryCritical(this), canStartBackground(this),
+                )
+                if (action == ScanRecoveryAction.UNAVAILABLE || saved == null || savedId == null) {
+                    outcome = "interrupted"
+                    finishNotification("Checkpoint tidak tersedia; buka Lega", emptyMap(), true)
+                    return
+                }
+                session = savedId
+                scanSession = savedId
+                activeSession = savedId
+                checkpoint.session(savedId)
+                when (action) {
+                    ScanRecoveryAction.FINISHED -> {
+                        outcome = saved["state"] as String
+                        finishNotification("Pemindaian telah berakhir.", saved, false)
+                        return
+                    }
+                    ScanRecoveryAction.CANCEL -> {
+                        cancelAtCheckpoint(source, savedId)
+                        return
+                    }
+                    ScanRecoveryAction.SETTLE_PAUSE -> {
+                        pauseAtCheckpoint(source, savedId, false)
+                        return
+                    }
+                    ScanRecoveryAction.KEEP_PAUSED -> {
+                        outcome = "paused"
+                        finishNotification("Pemindaian dijeda. Progres tersimpan.", saved, true)
+                        return
+                    }
+                    ScanRecoveryAction.LOW_BATTERY -> {
+                        ScanPauseReason.lowBattery(this, savedId)
+                        pauseAtCheckpoint(source, savedId, false, lowBattery = true)
+                        return
+                    }
+                    ScanRecoveryAction.NO_NOTIFICATIONS -> {
+                        pauseAtCheckpoint(source, savedId, false)
+                        return
+                    }
+                    ScanRecoveryAction.RESUME -> Unit
+                    ScanRecoveryAction.UNAVAILABLE -> return
+                }
+                Log.i(TAG, "resuming_checkpoint")
+            }
             if (cancelAtBoundary && session != null) {
                 cancelAtCheckpoint(source, session)
                 return
@@ -163,9 +257,15 @@ internal class ScanForegroundService : Service() {
                 }
             }
             session = progress["session"] as? String ?: session
+            session?.let { checkpoint.session(it) }
             scanSession = session
             activeSession = session
             while (true) {
+                if (flushRequested) {
+                    flushRequested = false
+                    coordinator.flushCheckpoint(source)
+                    Log.i(TAG, "checkpoint_flushed")
+                }
                 lastProgress = progress.filterKeys { it in PROGRESS_FIELDS }
                 latest = lastProgress
                 if (!pauseAtBoundary && !cancelAtBoundary) showProgress(lastProgress, force = firstProgress)
@@ -204,6 +304,8 @@ internal class ScanForegroundService : Service() {
                         ?: throw IllegalStateException("scan_unavailable")
                 }
                 session = progress["session"] as? String ?: session
+                if (scanSession != session) checkpoint.session(session)
+                scanSession = session
                 activeSession = session
             }
         } catch (_: InterruptedException) {
@@ -255,6 +357,7 @@ internal class ScanForegroundService : Service() {
             coordinator.cancelDocuments(session)
         }
         outcome = "cancelled"
+        checkpoint.clear()
         notifications.cancel(NOTIFICATION_ID)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -275,6 +378,7 @@ internal class ScanForegroundService : Service() {
     }
 
     private fun finishNotification(text: String, progress: Map<String, Any>, keepNotification: Boolean) {
+        checkpoint.clear()
         val checked = (progress["processed"] as? Number)?.toLong()
         val skipped = (progress["skipped"] as? Number)?.toLong() ?: 0L
         val suffix = if (skipped > 0L) " · $skipped dilewati" else ""
@@ -296,6 +400,7 @@ internal class ScanForegroundService : Service() {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true)
             .setOngoing(ongoing)
+            .setAutoCancel(false)
             .setContentIntent(openScanIntent())
             .setPublicVersion(Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_menu_search)
@@ -379,6 +484,7 @@ internal class ScanForegroundService : Service() {
         // Stop within Android's timeout window. The current native batch is transactional,
         // so interruption can only leave the last committed checkpoint for the next resume.
         android.os.Handler(mainLooper).postDelayed({
+            checkpoint.clear()
             stopForeground(STOP_FOREGROUND_REMOVE)
             foreground = false
             stopSelf(startId)
@@ -387,13 +493,26 @@ internal class ScanForegroundService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        if (instance === this) instance = null
+        unregisterReceiver(screenReceiver)
         active = false
         releaseWakeLock()
         if (worker?.isAlive != true) coordinator.backgroundScanStopped()
         super.onDestroy()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        flushRequested = true
+        super.onTaskRemoved(rootIntent)
+    }
+
     companion object {
+        private const val TAG = "LegaScan"
+        @Volatile private var instance: ScanForegroundService? = null
+
+        fun requestCheckpoint() {
+            instance?.flushRequested = true
+        }
         const val ACTION_START = "com.mycleaningmemories.action.START_SCAN"
         const val ACTION_PAUSE = "com.mycleaningmemories.action.PAUSE_SCAN"
         const val ACTION_RESUME = "com.mycleaningmemories.action.RESUME_SCAN"
@@ -409,7 +528,8 @@ internal class ScanForegroundService : Service() {
         private val PROGRESS_FIELDS = setOf(
             "session", "stage", "state", "ready", "processed", "reused", "restarted", "tree", "skipped",
             "hashChecked", "hashTotal", "hashFailed", "hashSkipped",
-            "visualChecked", "visualTotal", "visualFailed", "visualSkipped", "ocrChecked", "ocrTotal",
+            "visualChecked", "visualTotal", "visualFailed", "visualSkipped", "visualPairs",
+            "ocrChecked", "ocrTotal",
         )
         private const val NOTIFICATION_ID = 41721
         private const val NOTIFICATION_THROTTLE_MS = 900L

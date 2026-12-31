@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_cleaning_memories/core/app_theme.dart';
+import 'package:my_cleaning_memories/core/scan_visual.dart';
 import 'package:my_cleaning_memories/features/home/storage_home_page.dart';
 
 void main() {
@@ -144,7 +145,7 @@ void main() {
       });
       expect(calls.where((c) => c.method == 'readBatch'), isEmpty);
       await tap(tester, 'Pindai penyimpanan');
-      expect(find.textContaining('1 media diperiksa'), findsOneWidget);
+      expect(find.text('1 file diperiksa'), findsOneWidget);
       expect(
         find.textContaining('Izin notifikasi tidak diberikan'),
         findsOneWidget,
@@ -295,8 +296,8 @@ void main() {
         return {...page(), 'images': 50};
       });
       await tap(tester, 'Hasil');
-      expect(find.text('Baterai rendah'), findsOneWidget);
-      expect(find.textContaining('50 media diperiksa'), findsOneWidget);
+      expect(find.text('Dijeda · Baterai rendah'), findsOneWidget);
+      expect(find.text('50 file diperiksa'), findsOneWidget);
       await tap(tester, 'Lanjutkan pemindaian');
       nextBatch.complete({...checkpoint(51), 'ready': true});
       await tester.pumpAndSettle();
@@ -331,7 +332,7 @@ void main() {
       batch.complete(checkpoint(2));
       await tester.pumpAndSettle();
       expect(reads, 2);
-      expect(find.textContaining('2 media diperiksa'), findsOneWidget);
+      expect(find.text('2 file diperiksa'), findsOneWidget);
       expect(calls.last.method, 'pauseScan');
       await tap(tester, 'Lanjutkan pemindaian');
       expect(reads, 3);
@@ -444,18 +445,11 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 700));
       await tester.pumpAndSettle();
-      expect(find.text('Memeriksa foto mirip'), findsOneWidget);
-      expect(find.text('2 dari 4 gambar diperiksa'), findsOneWidget);
+      expect(find.text('Tahap 1 dari 4 • Foto mirip'), findsOneWidget);
+      expect(find.text('2 / 4 gambar'), findsWidgets);
       expect(find.text('50%'), findsOneWidget);
       expect(find.text('1 dilewati'), findsOneWidget);
-      expect(
-        tester
-            .widget<LinearProgressIndicator>(
-              find.byType(LinearProgressIndicator),
-            )
-            .value,
-        0.5,
-      );
+      expect(tester.widget<ScanVisual>(find.byType(ScanVisual)).value, 0.5);
       expect(find.textContaining('pribadi.jpg'), findsNothing);
       expect(calls.where((c) => c.method == 'getScanState'), isEmpty);
       expect(appCalls.where((c) => c.method == 'startBackgroundScan'), isEmpty);
@@ -526,12 +520,12 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       await tap(tester, 'Buka Pemindaian');
-      expect(find.text('8 media diperiksa'), findsOneWidget);
+      expect(find.text('8 file diperiksa'), findsOneWidget);
       expect(appCalls.where((c) => c.method == 'startBackgroundScan'), isEmpty);
       await tap(tester, 'Jeda');
       await tester.pump(const Duration(milliseconds: 700));
       await tester.pumpAndSettle();
-      expect(find.text('Pemindaian dijeda'), findsOneWidget);
+      expect(find.text('Dijeda'), findsOneWidget);
       await tap(tester, 'Pengaturan');
       await tap(tester, 'Izin notifikasi pemindaian');
       expect(
@@ -576,7 +570,7 @@ void main() {
       expect(codec.decodeEnvelope(response!), isTrue);
       await tester.pumpAndSettle();
       expect(find.text('Pemindaian'), findsOneWidget);
-      expect(find.text('Pemindaian dijeda'), findsOneWidget);
+      expect(find.text('Dijeda'), findsOneWidget);
       expect(find.text('Lanjutkan pemindaian'), findsOneWidget);
     },
   );
@@ -766,7 +760,7 @@ void main() {
       await tap(tester, 'Jeda');
       batch.complete(hash(1));
       await tester.pumpAndSettle();
-      expect(find.textContaining('1 dari 2 kandidat'), findsOneWidget);
+      expect(find.text('1 / 2 kandidat duplikat'), findsOneWidget);
       expect(calls.any((c) => c.method == 'publishScan'), isFalse);
       await tap(tester, 'Lanjutkan pemindaian');
       expect(calls.where((c) => c.method == 'publishScan').length, 1);
@@ -1003,15 +997,66 @@ void main() {
         return call.arguments['session'] == null ? null : visualPage();
       });
       await tap(tester, 'Pindai penyimpanan');
-      expect(find.text('Memeriksa foto mirip'), findsOneWidget);
+      expect(find.text('Tahap 1 dari 4 • Foto mirip'), findsOneWidget);
       await tap(tester, 'Jeda');
       batch.complete(progress(1));
       await tester.pumpAndSettle();
-      expect(find.textContaining('1 dari 3 gambar'), findsOneWidget);
+      expect(find.text('1 / 3 gambar'), findsOneWidget);
       expect(calls.any((c) => c.method == 'publishScan'), isFalse);
       await tap(tester, 'Lanjutkan pemindaian');
       expect(calls.where((c) => c.method == 'publishScan').length, 1);
       expect(find.text('Foto mirip'), findsOneWidget);
     },
   );
+
+  testWidgets('completed visual matches can be reviewed during local OCR', (
+    tester,
+  ) async {
+    saved = {
+      ...checkpoint(12),
+      'stage': 'receipts',
+      'hashTotal': 0,
+      'hashChecked': 0,
+      'visualTotal': 8,
+      'visualChecked': 8,
+      'visualPairs': 1,
+      'ocrTotal': 4,
+      'ocrChecked': 2,
+    };
+    backgroundServiceActive = true;
+    await open(tester, (call) async {
+      if (call.method == 'readSimilar') {
+        expect((call.arguments as Map)['session'], 's1');
+        return {
+          'session': 's1',
+          'pair': 0,
+          'distance': 3,
+          'rows': [
+            for (final id in [1, 2])
+              {
+                'id': id,
+                'volume': 'external_primary',
+                'video': false,
+                'size': 100,
+                'name': 'sample-$id.jpg',
+              },
+          ],
+        };
+      }
+      return null;
+    });
+    await tap(tester, 'Hasil');
+    await tap(tester, 'Buka Pemindaian');
+    expect(find.text('Tahap 3 dari 4 • OCR lokal'), findsOneWidget);
+    expect(find.text('Tinjau hasil →'), findsNWidgets(2));
+    expect(find.textContaining('Tahap ini lebih lama'), findsOneWidget);
+    await tap(tester, 'Tinjau hasil →');
+    expect(find.text('Pasangan 1 dari 1'), findsOneWidget);
+    expect(calls.where((c) => c.method == 'setDecision'), isEmpty);
+    await tester.pageBack();
+    backgroundServiceActive = false;
+    saved = null;
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pumpAndSettle();
+  });
 }

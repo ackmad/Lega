@@ -143,6 +143,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         resumed = false
+        ScanForegroundService.requestCheckpoint()
         scans.onScanControl = null
         scans.activityPaused()
         super.onPause()
@@ -159,6 +160,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        ScanForegroundService.requestCheckpoint()
         scans.activityStopped()
         super.onStop()
     }

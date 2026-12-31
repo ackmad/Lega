@@ -71,6 +71,12 @@ internal class SimilarStore(private val db: SQLiteDatabase, private val reviews:
                 "visualPairs" to if (it.isNull(4)) -1L else it.getLong(4))
         }
 
+    fun contains(session: String, volume: String, id: Long): Boolean =
+        db.rawQuery("""SELECT 1 FROM visual_features v JOIN visual_pairs p
+            ON p.session=v.session AND (p.reference=v.id OR p.candidate=v.id)
+            WHERE v.session=? AND v.volume=? AND v.media_id=? LIMIT 1""",
+            arrayOf(session,volume,id.toString())).use { it.moveToFirst() }
+
     private fun decode(context: Context, uri: Uri): VisualHash? {
         // ImageDecoder applies encoded orientation before we sample the displayed image.
         val source = ImageDecoder.createSource(context.contentResolver,uri)

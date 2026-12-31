@@ -138,6 +138,14 @@ internal class MediaInventory(private val context: Context) {
         pending(scope)?.let(::progressResponse)
     }
 
+    internal fun flushCheckpoint() = synchronized(scanLock) {
+        if (File(directory, "inventory.db").exists()) {
+            // Each batch commits its rows and cursor together before this barrier.
+            runCatching { db.rawQuery("PRAGMA wal_checkpoint(PASSIVE)", null).use { it.moveToFirst() } }
+        }
+        Unit
+    }
+
     internal fun requestWorkerPause(session: String) = synchronized(scanLock) {
         store.requestPause(session)
     }
@@ -214,7 +222,7 @@ internal class MediaInventory(private val context: Context) {
         try {
             while (offset < approved.count) {
                 guard()
-                requirePublished(scope,session)
+                if (requireReviewable(scope,approved.session)) store.receipts.requireStagedChoicesSafe(approved.session)
                 val before = sources(scope)
                 if (offset == 0L && approved.sources != before) throw SourceChanged()
                 val verified = cleanup.prepare(context,session,token,::valid,::guard,
@@ -345,7 +353,7 @@ internal class MediaInventory(private val context: Context) {
                     }
                     "readSimilar" -> {
                         val id = requireNotNull(session)
-                        requirePublished(scope,id)
+                        requireReviewable(scope,id)
                         val pair = requireNotNull(call.argument<Int>("pair"))
                         val count = store.similar.status(id)?.get("visualPairs") ?: 0L
                         require(pair >= 0 && pair < count)
@@ -370,20 +378,21 @@ internal class MediaInventory(private val context: Context) {
                             if (token != revision) throw ReviewDenied("selection_changed")
                         }
                         plan = null
-                        requirePublished(scope,id)
+                        val staged = requireReviewable(scope,id)
                         guard()
                         if ((call.method != "readSelection" || expected != null) && expected != token)
                             throw ReviewDenied("selection_changed")
                         val offset = call.argument<Int>("offset") ?: 0
                         val response = when (call.method) {
                             "prepareCleanup" -> {
+                                if (staged) store.receipts.requireStagedChoicesSafe(id)
                                 val hashes = store.duplicates.status(id)
                                 if (hashes == null || hashes["hashTotal"] != hashes["hashChecked"])
                                     throw ReviewDenied("unverified")
                                 val before = sources(scope)
                                 cleanup.prepare(context,id,token,{ epoch == requestEpoch && revision == token },::guard) { count,bytes ->
                                     if (before != sources(scope)) throw SourceChanged()
-                                    requirePublished(scope,id)
+                                    if (requireReviewable(scope,id)) store.receipts.requireStagedChoicesSafe(id)
                                     synchronized(this@MediaInventory) {
                                         guard()
                                         val validated = CleanupPlan(id,token,before,count,bytes)
@@ -419,7 +428,10 @@ internal class MediaInventory(private val context: Context) {
                         val mediaId = requireNotNull(call.argument<Number>("id")).toLong()
                         var latestReading: String? = null
                         fun review(): Map<String,Any?> {
-                            requirePublished(scope,id)
+                            val staged = requireReviewable(scope,id)
+                            if (staged && (!store.similar.contains(id,volume,mediaId) || receiptAction))
+                                throw ReviewDenied("unverified")
+                            val receiptPending = staged && !store.receipts.canSelectStaged(id,volume,mediaId)
                             val hashes = store.duplicates.status(id)
                             if (receiptAction) latestReading = store.receipts.change(context,id,volume,mediaId,
                                 action == "unlockReceipt",call.argument<String>("expected")) {
@@ -427,8 +439,11 @@ internal class MediaInventory(private val context: Context) {
                                 }
                             return store.reviews.review(context,id,volume,mediaId,if (receiptAction) null else action,
                                 call.argument<String>("expected"),
-                                hashes != null && hashes["hashTotal"] == hashes["hashChecked"], { epoch == requestEpoch }) {
+                                hashes != null && hashes["hashTotal"] == hashes["hashChecked"], { epoch == requestEpoch },
+                                receiptPending) {
                                 requireCurrent(scope, requestEpoch)
+                                if (requireReviewable(scope,id) &&
+                                    !store.similar.contains(id,volume,mediaId)) throw ReviewDenied("unverified")
                             }
                         }
                         if (action != null) invalidatePlan()
@@ -464,6 +479,20 @@ internal class MediaInventory(private val context: Context) {
         if (slot == "2" && partialResult != id) throw SecurityException()
         db.rawQuery("SELECT 1 FROM published WHERE id=? AND session=?",
             arrayOf(slot, id)).use { if (!it.moveToFirst()) throw SecurityException() }
+    }
+
+    // Only expose completed visual comparisons from the current full-access scan.
+    // The OCR queue must exist before any staged selection is accepted.
+    private fun requireReviewable(scope: MediaScope, id: String): Boolean {
+        try {
+            requirePublished(scope,id)
+            return false
+        } catch (_: SecurityException) {
+            if (scope.access != "full" || pending(scope)?.session != id ||
+                (store.similar.status(id)?.get("visualPairs") ?: -1L) < 0 ||
+                store.receipts.status(id) == null) throw SecurityException()
+            return true
+        }
     }
 
     private class SourceChanged : Exception()
@@ -637,23 +666,60 @@ internal class MediaInventory(private val context: Context) {
         var checked = 0L
         while (true) {
             val versions = linkedMapOf<Long, Long?>()
+            val legacy = mutableMapOf<Long, ScanPrefixIdentity>()
             val where = "${Columns._ID} > ? AND ${Columns._ID} <= ${source.lastId}"
-            query(source, arrayOf(Columns._ID, Columns.GENERATION_MODIFIED), where,
+            query(source, PROJECTION, where,
                 arrayOf(last.toString())).use { cursor ->
                 while (versions.size < BATCH && cursor.moveToNext()) {
                     val id = cursor.number(Columns._ID) ?: return false
                     if (id <= last) return false
                     last = id
-                    versions[id] = cursor.number(Columns.GENERATION_MODIFIED)
+                    val generation = cursor.number(Columns.GENERATION_MODIFIED)
+                    versions[id] = generation
+                    if (generation == null || generation == 0L) legacy[id] = cursor.prefixIdentity(false)
                 }
             }
             if (versions.isEmpty()) break
             checked += versions.size
-            if (checked > expected || store.reusableIds(session, source, versions).size != versions.size)
+            val versioned = versions.filterValues { it != null && it > 0 }
+            if (checked > expected || store.reusableIds(session, source, versioned).size != versioned.size ||
+                !legacyPrefixUnchanged(session, source, legacy))
                 return false
         }
         return checked == expected
     }
+
+    private fun legacyPrefixUnchanged(
+        session: String, source: ScanSource, identities: Map<Long, ScanPrefixIdentity>,
+    ): Boolean {
+        if (identities.isEmpty()) return true
+        val args = arrayOf(session, source.volume, if (source.video) "1" else "0",
+            *identities.keys.map { it.toString() }.toTypedArray())
+        val seen = mutableSetOf<Long>()
+        db.rawQuery("""SELECT * FROM files WHERE session=? AND volume=? AND video=?
+            AND (generation IS NULL OR generation=0) AND media_id IN (${placeholders(identities.size)})""",
+            args).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.number("media_id") ?: return false
+                val current = identities[id] ?: return false
+                if (!current.matchesLegacy(cursor.prefixIdentity(true))) return false
+                seen.add(id)
+            }
+        }
+        return seen.size == identities.size
+    }
+
+    private fun Cursor.prefixIdentity(stored: Boolean) = ScanPrefixIdentity(
+        text(if (stored) "name" else Columns.DISPLAY_NAME),
+        text(if (stored) "folder" else Columns.RELATIVE_PATH),
+        text(if (stored) "mime" else Columns.MIME_TYPE),
+        number(if (stored) "size" else Columns.SIZE),
+        number(if (stored) "modified" else Columns.DATE_MODIFIED),
+        number(if (stored) "taken" else Columns.DATE_TAKEN),
+        number(if (stored) "width" else Columns.WIDTH),
+        number(if (stored) "height" else Columns.HEIGHT),
+        number(if (stored) "favorite" else Columns.IS_FAVORITE),
+    )
 
     private fun checkDuplicates(progress: ScanProgress, scope: MediaScope, requestEpoch: Long) {
         val results = mutableListOf<Pair<HashTarget,String?>>()

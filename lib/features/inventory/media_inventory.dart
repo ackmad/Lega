@@ -264,6 +264,8 @@ class ScanProgress {
       ocrChecked = data['ocrChecked'] as int?,
       visualTotal = data['visualTotal'] as int?,
       visualChecked = data['visualChecked'] as int?,
+      visualPairs = data['visualPairs'] as int?,
+      visualSkipped = data['visualSkipped'] as int? ?? 0,
       hashChecked = data['hashChecked'] as int?,
       hashTotal = data['hashTotal'] as int?,
       hashFailed = data['hashFailed'] as int? ?? 0,
@@ -305,13 +307,14 @@ class ScanProgress {
     }
   }
   final String session;
-  final int processed, reused, hashFailed;
+  final int processed, reused, hashFailed, visualSkipped;
   final int? ocrTotal,
       ocrChecked,
       hashChecked,
       hashTotal,
       visualTotal,
-      visualChecked;
+      visualChecked,
+      visualPairs;
   final String? stage, item, pauseReason;
   final bool ready, masked;
   final int? skipped;
@@ -327,7 +330,7 @@ class ScanProgress {
       visualTotal!,
       'gambar',
     ),
-    'receipts' when ocrTotal != null => (ocrChecked!, ocrTotal!, 'kandidat'),
+    'receipts' when ocrTotal != null => (ocrChecked!, ocrTotal!, 'gambar'),
     _ => null,
   };
   String get title => switch (stage) {
@@ -361,6 +364,7 @@ class MediaInventory extends ChangeNotifier {
   final _decisions = <(String, int), String>{};
   final _receipts = <(String, int), ReceiptStatus>{};
   void _clearReview() {
+    _selectedSession = null;
     _decisions.clear();
     _receipts.clear();
   }
@@ -373,6 +377,8 @@ class MediaInventory extends ChangeNotifier {
   bool get masked => _masked;
   bool savingMask = false;
   int selected = 0;
+  String? _selectedSession;
+  int selectedFor(String session) => _selectedSession == session ? selected : 0;
   TrashReport? report;
   bool submitting = false;
   bool _disposed = false;
@@ -382,7 +388,7 @@ class MediaInventory extends ChangeNotifier {
     String revision,
     String plan,
   ) async {
-    if (!allowed || busy || page?.session != session || plan.isEmpty)
+    if (!_canRequestReview(session) || plan.isEmpty)
       throw const FormatException();
     submitting = true;
     try {
@@ -408,7 +414,7 @@ class MediaInventory extends ChangeNotifier {
     } finally {
       submitting = false;
       if (!_disposed) {
-        if (allowed && page == null && !loading) {
+        if (allowed && page == null && !loading && !running) {
           await _run((revision) async {
             await _recover(revision);
             if (revision == _revision) await _readPage(revision);
@@ -438,8 +444,7 @@ class MediaInventory extends ChangeNotifier {
     Map<String, Object?> args,
   ) async {
     final revision = _revision;
-    if (!allowed || busy || page?.session != session)
-      throw const FormatException();
+    if (!_canRequestReview(session)) throw const FormatException();
     try {
       final result = await _channel.invokeMapMethod<String, Object?>(method, {
         'session': session,
@@ -448,7 +453,7 @@ class MediaInventory extends ChangeNotifier {
       if (revision != _revision ||
           result == null ||
           result['session'] != session ||
-          page?.session != session) {
+          !canReviewSession(session)) {
         throw const FormatException();
       }
       return result;
@@ -536,6 +541,7 @@ class MediaInventory extends ChangeNotifier {
       throw const FormatException();
     if (remove != null) _decisions[(remove.volume, remove.id!)] = 'none';
     selected = next.count;
+    _selectedSession = session;
     notifyListeners();
     return next;
   }
@@ -570,7 +576,7 @@ class MediaInventory extends ChangeNotifier {
     String? action,
   }) async {
     final revision = _revision;
-    if (!allowed || busy || entry.id == null || session != page?.session) {
+    if (!_canRequestReview(session) || entry.id == null) {
       throw const FormatException();
     }
     if (action != null && decisionFor(entry) == 'ambiguous') {
@@ -591,7 +597,7 @@ class MediaInventory extends ChangeNotifier {
       },
     );
     if (revision != _revision ||
-        page?.session != session ||
+        !canReviewSession(session) ||
         result == null ||
         result['session'] != session ||
         result['id'] != entry.id ||
@@ -617,10 +623,14 @@ class MediaInventory extends ChangeNotifier {
       throw const FormatException();
     }
     if (status.locked) result['block'] = 'receipt_locked';
-    if (result['receipts'] case final Map counts) {
+    if (result['receipts'] case final Map counts
+        when page?.session == session) {
       page!.photos?.receipts = ReceiptCounts(counts, page!.images);
     }
-    if (result['selected'] case final int count) selected = count;
+    if (result['selected'] case final int count) {
+      selected = count;
+      _selectedSession = session;
+    }
     final decision = result['decision'] as String;
     final old = receiptFor(entry);
     if (receiptAction ||
@@ -646,6 +656,20 @@ class MediaInventory extends ChangeNotifier {
   bool get allowed =>
       _access == MediaAccess.full || _access == MediaAccess.partial;
   bool get busy => loading || running || submitting;
+  bool get stageReviewAvailable =>
+      allowed &&
+      _access == MediaAccess.full &&
+      (progress?.visualPairs ?? -1) >= 0 &&
+      progress?.ocrTotal != null;
+  bool canReviewSession(String session) =>
+      allowed &&
+      (page?.session == session ||
+          (stageReviewAvailable && progress?.session == session));
+  bool _canRequestReview(String session) =>
+      canReviewSession(session) &&
+      !loading &&
+      !submitting &&
+      (!running || (stageReviewAvailable && progress?.session == session));
   bool get paused => progress != null && !running;
   bool get canStop =>
       !publishing && pendingAction == null && (running || (paused && !loading));
@@ -715,6 +739,7 @@ class MediaInventory extends ChangeNotifier {
     }
     if (next?.session != page?.session) _clearReview();
     selected = data?['selected'] as int? ?? 0;
+    _selectedSession = next?.session;
     if (!savingMask && data?['mask'] is bool) _masked = data!['mask'] as bool;
     page = next;
     if (page == null && report != null && notice == null) {
@@ -779,9 +804,12 @@ class MediaInventory extends ChangeNotifier {
   Future<SimilarPair> readSimilar(String session, int pair) async {
     final revision = _revision;
     if (!allowed ||
-        page?.session != session ||
+        !canReviewSession(session) ||
         pair < 0 ||
-        pair >= (page?.similar?.pairs ?? 0)) {
+        pair >=
+            (page?.session == session
+                ? page?.similar?.pairs ?? 0
+                : progress?.visualPairs ?? 0)) {
       throw const FormatException();
     }
     final result = await _channel.invokeMapMethod<String, Object?>(
@@ -789,7 +817,7 @@ class MediaInventory extends ChangeNotifier {
       {'session': session, 'pair': pair},
     );
     if (revision != _revision ||
-        page?.session != session ||
+        !canReviewSession(session) ||
         result == null ||
         result['session'] != session ||
         result['pair'] != pair)

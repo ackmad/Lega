@@ -1,7 +1,7 @@
 name: my_cleaning_memories
 description: "Aplikasi lokal untuk meninjau penyimpanan perangkat dengan aman."
 publish_to: 'none'
-version: 2.2.0+5
+version: 2.3.0+6
 
 environment:
   sdk: ^3.9.2

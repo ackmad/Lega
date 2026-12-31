@@ -505,7 +505,7 @@ class _StorageHomePageState extends State<StorageHomePage>
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Versi 2.2.0+5 · Android 11+ · 100% Lokal',
+                        'Versi 2.3.0+6 · Android 11+ · 100% Lokal',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.labelMedium,
                       ),

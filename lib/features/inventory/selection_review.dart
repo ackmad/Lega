@@ -3,6 +3,8 @@ part of 'inventory_results.dart';
 String _reviewMessage(String? reason) => switch (reason) {
   'cleanup_pending' =>
     'Ada permintaan yang belum diperiksa. Buka kembali aplikasi untuk melihat hasilnya.',
+  'receipt_pending' =>
+    'Tunggu pemeriksaan OCR selesai sebelum memindahkan media yang dipilih.',
   'storage_full' =>
     'Ruang untuk mencatat permintaan tidak cukup. Periksa penyimpanan Android.',
   'last_copy' =>
@@ -120,9 +122,7 @@ class _SelectionReviewState extends State<_SelectionReview> {
       setState(() {
         submitting = false;
         busy = false;
-        closed =
-            !widget.inventory.allowed ||
-            widget.inventory.page?.session != widget.session;
+        closed = !widget.inventory.canReviewSession(widget.session);
       });
   }
 
@@ -135,8 +135,7 @@ class _SelectionReviewState extends State<_SelectionReview> {
 
   void _checkAccess() {
     if (submitting) return;
-    if (widget.inventory.page?.session != widget.session ||
-        !widget.inventory.allowed) {
+    if (!widget.inventory.canReviewSession(widget.session)) {
       setState(() {
         closed = true;
         list = null;

@@ -187,7 +187,8 @@ internal class ReviewStore(private val db: SQLiteDatabase) {
     }
 
     fun review(context: Context, session: String, volume: String, id: Long, action: String?,
-               expected: String?, verifiedScan: Boolean, active: () -> Boolean, checkAccess: () -> Unit): Map<String,Any?> {
+               expected: String?, verifiedScan: Boolean, active: () -> Boolean,
+               receiptPending: Boolean = false, checkAccess: () -> Unit): Map<String,Any?> {
         val key = arrayOf(session,volume,id.toString())
         return db.rawQuery("""SELECT f.*, h.digest, h.done, g.copies FROM review_items f
             LEFT JOIN hashes h USING(session,volume,media_id)
@@ -204,6 +205,7 @@ internal class ReviewStore(private val db: SQLiteDatabase) {
             val decision = if (action == "clear") "none" else action ?: current
             val block = when {
                 !DocumentPolicy.canCleanMedia(row.number("video"),row.text("name"),row.text("mime")) -> "not_media"
+                receiptPending -> "receipt_pending"
                 row.number("receipt_locked") == 1L -> "receipt_locked"
                 else -> selectionBlock(if (action == "select") current else decision,
                     row.number("favorite"),verified,grouped,keeper != null)

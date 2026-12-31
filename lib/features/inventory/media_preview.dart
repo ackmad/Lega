@@ -11,6 +11,8 @@ String? _decisionLabel(String value) => switch (value) {
 String _reason(String code) => switch (code) {
   'receipt_locked' =>
     'Periksa gambar sebelum membuka perlindungan bukti. Pilihan tetap kosong setelah dibuka.',
+  'receipt_pending' =>
+    'Tunggu pemeriksaan OCR selesai sebelum memilih file ini.',
   'favorite' => 'Favorit Android dilindungi. File ini tidak bisa dipilih.',
   'last_copy' =>
     'Sisakan setidaknya satu salinan yang bisa dibaca di luar pilihan.',
@@ -52,8 +54,7 @@ class _MediaPreviewState extends State<_MediaPreview> {
   }
 
   void _checkAccess() {
-    if (widget.inventory.page?.session != widget.session ||
-        !widget.inventory.allowed) {
+    if (!widget.inventory.canReviewSession(widget.session)) {
       setState(() {
         closed = true;
         _forgetPictures();

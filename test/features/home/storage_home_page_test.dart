@@ -265,12 +265,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cache Aplikasi'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Versi 2.2.0+5 · Android 11+ · 100% Lokal'),
+      find.text('Versi 2.3.0+6 · Android 11+ · 100% Lokal'),
       200,
     );
     await tester.pumpAndSettle();
     expect(
-      find.text('Versi 2.2.0+5 · Android 11+ · 100% Lokal'),
+      find.text('Versi 2.3.0+6 · Android 11+ · 100% Lokal'),
       findsOneWidget,
     );
     expect(find.bySemanticsLabel('Logo Lega Pembersih Memori'), findsOneWidget);

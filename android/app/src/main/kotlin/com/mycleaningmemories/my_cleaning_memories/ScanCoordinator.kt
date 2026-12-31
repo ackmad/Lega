@@ -55,6 +55,11 @@ internal class ScanCoordinator private constructor(context: Context) {
         }
     }
 
+    fun flushCheckpoint(source: String) {
+        if (source == ScanForegroundService.SOURCE_MEDIA) media.flushCheckpoint()
+        else documents.flushCheckpoint()
+    }
+
     fun backgroundScanStarted() {
         backgroundScanActive = true
         media.markWorkerScanStarted()

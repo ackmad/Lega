@@ -1,5 +1,7 @@
 # Lega — checklist implementasi
 
+**Lega 2.3.0+6** · T34 mencakup pembaruan layar dan ketahanan pemindaian. Lihat [catatan rilis](../release-notes-v2.3.0.md). Uji langsung perangkat masih tertunda.
+
 **Lega 2.2.0+5** · T30–T32 mencakup pemulihan scan, tampilan Pemindaian dan antrean Cache Aplikasi. Lihat [catatan rilis](../release-notes-v2.2.0.md). Pengujian langsung fitur baru pada RMX2101 masih tertunda.
 
 **Rilis v1.1 per 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 bertanda `[x]`. T03–T19 tetap `[ ]` sampai uji penerimaan di perangkat.
@@ -315,3 +317,7 @@ Pekerjaan ini memperluas V1 tanpa redesign. Rencana, keputusan platform, urutan 
 
 - [x] **T33 · Rilis 2.2.0+5**
   Versi, label versi UI, dan catatan rilis diperbarui. Format serta analisis Flutter lulus, 94/94 tes lulus. Gradle offline membangun APK debug dan release, dan `python3 test/privacy_check.py` lulus untuk keduanya. APK release memakai sertifikat Android Debug. Uji langsung fitur baru pada perangkat masih tertunda.
+
+- [x] **T34 · Rilis 2.3.0+6**
+  Layar pemindaian merangkum tahap aktual, menampilkan animasi menuju ring, dan membuka tinjau pasangan yang sudah siap saat OCR berjalan. Pemilihan media tetap dilindungi pemeriksaan identitas, OCR dan salinan tersisa. Sumber yang hilang dilewati saat OCR. SAF tetap terpisah.
+  Format, analisis, 97 tes Flutter, seluruh tes JVM dan SQLite, audit privasi APK, serta build debug/release Gradle offline lulus. APK release 97.049.083 byte, SHA-256 `28837aaca6cce6240139074bfafc7faf6b3c8ed3cf5d4b90e3455efd3509b163`. Sertifikat Android Debug. Uji langsung perangkat dan penandatanganan produksi masih tertunda.

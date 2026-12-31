@@ -52,7 +52,16 @@ class _SimilarPageState extends State<_SimilarPage> {
   void initState() {
     super.initState();
     inventory.addListener(_changed);
+    if (inventory.page?.session != widget.card.session) _restoreSelection();
     if (widget.card.summary.pairs > 0) _load(0);
+  }
+
+  Future<void> _restoreSelection() async {
+    try {
+      await inventory.readSelection(widget.card.session);
+    } on Exception {
+      // The review may have ended or access may have changed.
+    }
   }
 
   void _forget() {
@@ -63,7 +72,7 @@ class _SimilarPageState extends State<_SimilarPage> {
   }
 
   void _changed() {
-    if (!inventory.allowed || inventory.page?.session != widget.card.session) {
+    if (!inventory.canReviewSession(widget.card.session)) {
       _forget();
       closed = true;
     }
@@ -146,7 +155,9 @@ class _SimilarPageState extends State<_SimilarPage> {
       bottomNavigationBar: _ReviewDock(inventory, widget.card.session),
       appBar: AppBar(
         actions: [
-          if (!closed && inventory.page?.photos != null)
+          if (!closed &&
+              inventory.page?.session == widget.card.session &&
+              inventory.page?.photos != null)
             _PhotoFilterButton(
               inventory: inventory,
               session: widget.card.session,
@@ -176,6 +187,10 @@ class _SimilarPageState extends State<_SimilarPage> {
                       'Perbandingan ditutup. Kembali ke Hasil untuk memeriksa akses.',
                     )
                   else ...[
+                    if (inventory.page?.session != widget.card.session)
+                      const Text(
+                        'Hasil sementara. Media yang belum selesai diperiksa OCR atau dilindungi tidak bisa dipilih. Pemindahan dapat memicu pemeriksaan ulang sumber.',
+                      ),
                     if (widget.card.partial)
                       const Text('Hanya foto yang diizinkan Android.'),
                     if (summary.pairs == 0)

@@ -127,6 +127,17 @@ internal class LocalDocuments(private val context: Context) {
         }
     }
 
+    internal fun flushCheckpoint() = synchronized(scanLock) {
+        if (path.exists()) {
+            runCatching {
+                SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
+                    db.rawQuery("PRAGMA wal_checkpoint(PASSIVE)", null).use { it.moveToFirst() }
+                }
+            }
+        }
+        Unit
+    }
+
     internal fun resumeScan(session: String) = transitionScan(session,"running",setOf("paused","running"))
     internal fun pauseScan(session: String) = transitionScan(session,"paused",setOf("running","paused"))
     internal fun cancelScan(session: String) = transitionScan(session,"cancelled",setOf("running","paused","cancelled"))

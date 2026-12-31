@@ -7,6 +7,7 @@ import '../../core/pastel.dart';
 import '../../core/storage_stats.dart';
 import '../documents/documents.dart';
 import 'media_inventory.dart';
+import 'scan_stages.dart';
 
 part 'duplicate_results.dart';
 part 'similar_results.dart';
@@ -197,10 +198,12 @@ class _ReviewButton extends StatelessWidget {
     icon: const Icon(Icons.checklist_rounded),
     label: const Text('Tinjau pilihan'),
     onPressed:
-        inventory.busy ||
-            inventory.page?.session != session ||
+        !inventory.canReviewSession(session) ||
+            inventory.loading ||
+            inventory.submitting ||
+            (inventory.running && !inventory.stageReviewAvailable) ||
             !inventory.allowed ||
-            inventory.selected == 0
+            inventory.selectedFor(session) == 0
         ? null
         : () => Navigator.of(context).push(
             MaterialPageRoute<void>(
@@ -220,8 +223,8 @@ class _ReviewDock extends StatelessWidget {
     listenable: inventory,
     builder: (context, _) {
       if (!inventory.allowed ||
-          inventory.page?.session != session ||
-          inventory.selected == 0)
+          !inventory.canReviewSession(session) ||
+          inventory.selectedFor(session) == 0)
         return const SizedBox.shrink();
       return Material(
         color: AppColors.surface,
@@ -235,7 +238,7 @@ class _ReviewDock extends StatelessWidget {
               spacing: 8,
               children: [
                 Text(
-                  '${inventory.selected} terpilih',
+                  '${inventory.selectedFor(session)} terpilih',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 _ReviewButton(inventory, session),
@@ -285,110 +288,109 @@ class _ScanControls extends StatelessWidget {
   final MediaInventory inventory;
   final VoidCallback onScan;
 
+  void _openSimilar(BuildContext context, ScanProgress progress) {
+    final card = _SimilarCard(
+      inventory: inventory,
+      session: progress.session,
+      summary: SimilarSummary({
+        'pairs': progress.visualPairs!,
+        'total': progress.visualTotal!,
+        'failed': progress.visualFailed,
+        'skipped': progress.visualSkipped,
+      }),
+      partial: false,
+      review: true,
+    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => _SimilarPage(card: card)));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     final current = inventory.progress;
-    final title = _scanTitle(inventory);
+    final stages = ScanStages(current, paused: inventory.paused);
     final counts = current?.counts;
     final fraction = counts == null || counts.$2 <= 0
         ? null
         : counts.$1 / counts.$2;
+    final lowBattery = current?.pauseReason == 'low_battery';
+    final status = inventory.pendingAction == ScanAction.pause
+        ? 'Menyimpan progres…'
+        : inventory.pendingAction == ScanAction.cancel
+        ? 'Membatalkan…'
+        : inventory.paused
+        ? (lowBattery ? 'Dijeda · Baterai rendah' : 'Dijeda')
+        : inventory.publishing
+        ? 'Memeriksa hasil…'
+        : stages.activeIndex == null
+        ? current?.title ?? 'Menyiapkan pemindaian'
+        : 'Sedang memindai…';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Text(
+          stages.activeLabel,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         ScanVisual(
           value: fraction,
           paused: inventory.paused,
-          active: !inventory.publishing && current?.ready != true,
+          active:
+              !inventory.publishing &&
+              current?.ready != true &&
+              inventory.pendingAction == null,
           processed: current?.processed ?? 0,
-          status: inventory.paused
-              ? current?.pauseReason == 'low_battery'
-                    ? 'Baterai rendah'
-                    : 'Dijeda'
-              : inventory.publishing
-              ? 'Memeriksa hasil'
-              : 'Sedang memindai…',
+          status: status,
           countLabel: counts == null
-              ? '${current?.processed ?? 0} file diperiksa'
+              ? '${formatScanCount(current?.processed ?? 0)} file diperiksa'
               : '${formatScanCount(counts.$1)} / ${formatScanCount(counts.$2)} ${counts.$3}',
         ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.center,
-          child: StatusPill(
-            switch (current?.stage) {
-              'duplicates' => 'Duplikat',
-              'similar' || 'matching' => 'Foto mirip',
-              'receipts' => 'Bukti transfer',
-              _ => 'Foto & Video',
-            },
-            caution: inventory.paused,
-            icon: inventory.paused ? Icons.pause_rounded : Icons.search_rounded,
+        if (current?.stage == 'receipts') ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Tahap ini lebih lama karena membaca teks struk secara offline. Progres tersimpan otomatis.',
+            textAlign: TextAlign.center,
           ),
-        ),
+        ],
+        if (counts == null && !inventory.publishing)
+          const Text('Total belum diketahui', textAlign: TextAlign.center),
+        if (current != null && !inventory.paused && !inventory.publishing) ...[
+          Center(
+            child: ScanItemLabel(
+              masked: current.masked || inventory.backgroundServiceActive,
+              item: current.item,
+            ),
+          ),
+          if ((current.skipped ?? 0) > 0)
+            Text(
+              '${formatScanCount(current.skipped!)} dilewati',
+              textAlign: TextAlign.center,
+            ),
+          if (current.reused > 0)
+            Text(
+              'Metadata ${current.reused} file masih sesuai.',
+              textAlign: TextAlign.center,
+            ),
+        ],
         const SizedBox(height: 12),
-        Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                liveRegion: true,
-                child: StatusPill(
-                  title,
-                  caution: inventory.paused,
-                  icon: Icons.search_rounded,
-                ),
-              ),
-              if (current == null && !inventory.publishing)
-                const Text('Total belum diketahui'),
-              if (current != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  '${current.processed} media diperiksa',
-                  style: text.bodyLarge,
-                ),
-
-                if (current.counts case (
-                  final checked,
-                  final total,
-                  final kind,
-                )) ...[
-                  Text('$checked dari $total $kind diperiksa'),
-                  if (total > 0)
-                    LinearProgressIndicator(value: checked / total),
-                ] else if (!current.ready)
-                  const Text('Total belum diketahui'),
-                if (current.skipped case final skipped?)
-                  Text('$skipped dilewati'),
-                if (current.stage == 'duplicates' && current.hashFailed > 0)
-                  Text('${current.hashFailed} file gagal diverifikasi'),
-                if (current.stage == 'similar' && current.visualFailed > 0)
-                  Text('${current.visualFailed} gambar gagal diperiksa'),
-                if (!inventory.paused && !inventory.publishing)
-                  ScanItemLabel(
-                    masked: current.masked || inventory.backgroundServiceActive,
-                    item: current.item,
-                  ),
-                if (current.reused > 0)
-                  Text('Metadata ${current.reused} file masih sesuai.'),
-              ],
-            ],
+        for (final (index, stage) in stages.rows.indexed) ...[
+          _ScanStageCard(
+            number: index + 1,
+            stage: stage,
+            pauseReason: lowBattery ? 'Baterai rendah' : null,
+            canReview:
+                index < 2 &&
+                current != null &&
+                inventory.stageReviewAvailable &&
+                stage.state == ScanStageState.complete,
+            onReview: () => _openSimilar(context, current!),
           ),
-        ),
-        const SizedBox(height: 10),
+          const SizedBox(height: 8),
+        ],
         if (!inventory.publishing) ...[
-          const SizedBox(height: 6),
-          Text(
-            inventory.paused && current?.pauseReason == 'low_battery'
-                ? 'Baterai rendah. Progres tersimpan. Sambungkan pengisi daya untuk melanjutkan.'
-                : inventory.paused
-                ? 'Lanjutkan dari data yang tersimpan atau batalkan tanpa mengubah file asli.'
-                : current?.stage == 'duplicates'
-                ? 'Jeda dan batal berlaku setelah kelompok file ini selesai dibaca. Video besar bisa memerlukan waktu lebih lama.'
-                : 'Progres disimpan setiap kali satu kelompok file selesai diperiksa.',
-          ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
           if (inventory.paused)
             ScanButton(inventory: inventory, onScan: onScan)
           else
@@ -409,77 +411,122 @@ class _ScanControls extends StatelessWidget {
             onPressed: inventory.canStop ? inventory.cancel : null,
             child: const Text('Batalkan pemindaian'),
           ),
-        ],
-        const SizedBox(height: 8),
-        Panel(
-          padding: 6,
-          child: Column(
-            children: [
-              _ScanSourceRow(
-                Icons.photo_library_outlined,
-                'Foto & Video (MediaStore)',
-                status: inventory.paused ? 'Dijeda' : 'Inventaris media',
-              ),
-              const Divider(height: 1),
-              _ScanSourceRow(
-                Icons.chat_bubble_outline,
-                'WhatsApp & Screenshot',
-                status: inventory.paused && current?.stage == 'image'
-                    ? 'Dijeda'
-                    : current?.stage == 'image'
-                    ? 'Diperiksa bersama foto'
-                    : 'Dari metadata foto',
-              ),
-              const Divider(height: 1),
-              _ScanSourceRow(
-                Icons.receipt_long_outlined,
-                'Bukti Transfer (OCR Lokal)',
-                status: inventory.paused && current?.stage == 'receipts'
-                    ? 'Dijeda'
-                    : current?.stage == 'receipts'
-                    ? 'Sedang diperiksa'
-                    : 'Tinjau manual',
-              ),
-              const Divider(height: 1),
-              const _ScanSourceRow(
-                Icons.folder_open_rounded,
-                'Dokumen Lokal (SAF)',
-                status: 'Terpisah · Baca saja',
-              ),
-            ],
+          Text(
+            lowBattery && inventory.paused
+                ? 'Sambungkan pengisi daya untuk melanjutkan.'
+                : 'Progres disimpan otomatis saat dijeda.',
+            textAlign: TextAlign.center,
           ),
-        ),
+        ],
       ],
     );
   }
 }
 
-class _ScanSourceRow extends StatelessWidget {
-  const _ScanSourceRow(this.icon, this.label, {required this.status});
-  final IconData icon;
-  final String label, status;
+class _ScanStageCard extends StatelessWidget {
+  const _ScanStageCard({
+    required this.number,
+    required this.stage,
+    required this.pauseReason,
+    required this.canReview,
+    required this.onReview,
+  });
+
+  final int number;
+  final ScanStageView stage;
+  final String? pauseReason;
+  final bool canReview;
+  final VoidCallback onReview;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, color: AppColors.teal, size: 22),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: Theme.of(context).textTheme.titleSmall),
-              const SizedBox(height: 5),
-              StatusPill(status),
-            ],
-          ),
+  Widget build(BuildContext context) {
+    final state = stage.state;
+    final (icon, color, label) = switch (state) {
+      ScanStageState.complete => (
+        Icons.check_circle_rounded,
+        AppColors.safe,
+        'Selesai',
+      ),
+      ScanStageState.active => (
+        Icons.sync_rounded,
+        AppColors.teal,
+        'Sedang berjalan',
+      ),
+      ScanStageState.paused => (
+        Icons.pause_circle_rounded,
+        const Color(0xFFD97706),
+        pauseReason ?? 'Dijeda',
+      ),
+      ScanStageState.waiting => (
+        Icons.radio_button_unchecked_rounded,
+        AppColors.textSecondaryAccessible,
+        'Menunggu',
+      ),
+    };
+    return Semantics(
+      container: true,
+      child: Panel(
+        color: state == ScanStageState.active
+            ? AppColors.infoSurface
+            : AppColors.surface,
+        border: state == ScanStageState.active
+            ? AppColors.teal
+            : AppColors.border,
+        padding: 12,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, color: color, size: 24),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$number. ${stage.label}',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      Text(label, style: TextStyle(color: color)),
+                      if (state == ScanStageState.complete ||
+                          state == ScanStageState.waiting)
+                        if (stage.detail case final detail?) Text(detail),
+                    ],
+                  ),
+                ),
+                if (state == ScanStageState.active)
+                  if (MediaQuery.disableAnimationsOf(context))
+                    const Icon(
+                      Icons.sync_rounded,
+                      size: 18,
+                      color: AppColors.teal,
+                    )
+                  else
+                    const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+              ],
+            ),
+            if (canReview)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: onReview,
+                  child: const Text('Tinjau hasil →'),
+                ),
+              )
+            else if (state == ScanStageState.complete)
+              const Text(
+                'Hasil tersedia setelah pencocokan atau verifikasi selesai.',
+              ),
+          ],
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _ScanHeader extends StatelessWidget {

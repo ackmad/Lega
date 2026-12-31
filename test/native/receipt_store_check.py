@@ -83,3 +83,16 @@ db.execute("UPDATE scan_sources SET version='replaced'")
 execute('DELETE FROM receipt_checks WHERE NOT EXISTS')
 assert db.execute('SELECT COUNT(*) FROM receipt_checks').fetchone()[0] == 0
 print('PASS: receipt queue, migration, rollback, counts, protection, scope, identity and pruning')
+
+# Staged selections cannot bypass an unexamined or flagged OCR candidate.
+db.execute("INSERT INTO receipt_runs VALUES ('staged',3,1)")
+db.executemany("INSERT INTO receipt_queue VALUES ('staged','v',?,?,0)",
+               [(1, None), (2, 'clear'), (3, 'likely')])
+assert execute('SELECT state FROM receipt_queue', ('staged','v','1')).fetchone()[0] is None
+assert execute('SELECT state FROM receipt_queue', ('staged','v','2')).fetchone()[0] == 'clear'
+assert execute('SELECT state FROM receipt_queue', ('staged','v','3')).fetchone()[0] == 'likely'
+db.executemany("INSERT INTO media_choices VALUES ('staged','v',?,'select',NULL)", [(1,), (2,), (3,)])
+assert execute('SELECT 1 FROM media_choices c', ('staged',)).fetchone()
+db.execute("DELETE FROM media_choices WHERE session='staged' AND media_id IN (1,3)")
+assert execute('SELECT 1 FROM media_choices c', ('staged',)).fetchone() is None
+print('PASS: staged OCR pending and flagged selections remain blocked')

@@ -2,7 +2,7 @@
 
 Lega membantu Anda meninjau foto, video dan dokumen di Android sebelum memutuskan apa yang ingin disimpan. Aplikasi bekerja sepenuhnya di perangkat, termasuk saat mode pesawat aktif.
 
-**Lega v1.1.0 tersedia untuk uji lokal.** Build ini memakai sertifikat debug dan masih menunggu uji langsung di Android 11. Lihat [catatan v1.1.0 dan checksum APK](release-notes-v1.1.0.md) serta [daftar uji perangkat](tasks/uji-android-11-v1.1.md). [Unduh Lega v1.1.0 di GitHub Releases](https://github.com/ackmad/Lega/releases/tag/v1.1.0).
+**Lega v2.3.0 tersedia untuk uji lokal.** APK release memakai sertifikat Android Debug. Uji langsung perubahan terbaru pada Android 11 dan penandatanganan produksi masih tertunda. Lihat [catatan v2.3.0 dan checksum APK](release-notes-v2.3.0.md) serta [GitHub Releases](https://github.com/ackmad/Lega/releases/tag/v2.3.0).
 
 ## Mulai memindai
 
@@ -23,13 +23,13 @@ Jika Android menghentikan proses, buka Lega kembali dan lanjutkan dari titik ter
 
 ## Perangkat dan ruang kosong
 
-- Minimum Android 11 (API 30), target API 36. Versi `1.1.0+2`.
-- APK rilis lokal berukuran 77,6 MiB (81.420.101 byte). APK debug berukuran 172,3 MiB (180.646.432 byte).
+- Minimum Android 11 (API 30), target API 36. Versi `2.3.0+6`.
+- APK rilis lokal berukuran 92,6 MiB (97.049.083 byte). APK debug berukuran 186,6 MiB (195.670.131 byte).
 - Sebaiknya sediakan sekitar **1 GB ruang kosong** untuk pemasangan dan indeks. Ini perkiraan praktis. Kebutuhan aktual bergantung pada isi perangkat. Uji SQLite di komputer menghasilkan berkas sekitar 38 MB setelah memindai ulang 50.000 baris metadata sintetis.
 
 ## Memasang APK
 
-Buka [Lega v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) lalu unduh `app-release.apk` dari bagian **Assets**. Jika membangun sendiri, salin `build/app/outputs/apk/release/app-release.apk` ke HP uji.
+Buka [Lega v2.3.0](https://github.com/ackmad/Lega/releases/tag/v2.3.0) lalu unduh `app-release.apk` dari bagian **Assets**. Jika membangun sendiri, salin `build/app/outputs/apk/release/app-release.apk` ke HP uji.
 
 Cocokkan SHA-256 dengan catatan versi yang dipilih. Buka APK dan ikuti dialog pemasangan Android. Jika Android meminta izin pemasangan dari sumber ini, batasi izin pada aplikasi pembuka APK tepercaya, lalu nonaktifkan kembali. Jika pembaruan ditolak karena tanda tangan berbeda, pertahankan instalasi lama agar indeks dan preferensi tidak hilang.
 
@@ -71,7 +71,7 @@ done
 
 ## Status pengujian
 
-Pemeriksaan otomatis lulus untuk 83 tes Flutter, 11 program uji JVM, 9 skrip native/SQLite, kedua build dan audit APK. Uji SQLite 50.000 baris memakai data sintetis di komputer. Performa pada 40–50 ribu foto nyata, daya baterai, layar mati, pemulihan proses dan izin lintas versi Android belum dikonfirmasi di HP.
+Pemeriksaan otomatis lulus untuk 97 tes Flutter, 11 program uji JVM, 9 skrip native/SQLite, kedua build dan audit APK. Uji SQLite 50.000 baris memakai data sintetis di komputer. Performa pada 40–50 ribu foto nyata, daya baterai, layar mati, pemulihan proses dan izin lintas versi Android belum dikonfirmasi di HP.
 
 Dependensi OCR masih membawa pustaka DataTransport. Manifest meniadakan komponen pengiriman dan izin jaringan. Perilaku diagnostik SDK saat aplikasi berjalan perlu diperiksa di perangkat. Distribusi produksi masih memerlukan kunci penandatanganan produksi.
 

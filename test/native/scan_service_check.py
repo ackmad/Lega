@@ -19,6 +19,7 @@ application = tree.find("application")
 declaration = next(node for node in application.findall("service")
                    if node.attrib.get(android + "name") == ".ScanForegroundService")
 assert declaration.attrib[android + "exported"] == "false"
+assert declaration.attrib[android + "stopWithTask"] == "false"
 assert declaration.attrib[android + "foregroundServiceType"] == "dataSync"
 assert {
     "android.permission.FOREGROUND_SERVICE",
@@ -36,9 +37,13 @@ for required in (
     "FOREGROUND_SERVICE_TYPE_DATA_SYNC", "PARTIAL_WAKE_LOCK", "onTimeout(",
     "NOTIFICATION_THROTTLE_MS", "FLAG_IMMUTABLE", "VISIBILITY_PRIVATE",
     "setPublicVersion", "Pemindaian terhenti",
+    "START_STICKY", "onTaskRemoved(", "ACTION_SCREEN_OFF", "setAutoCancel(false)",
+    "checkpoint.control(\"pause\")", "checkpoint.control(\"cancel\")",
+    "coordinator.flushCheckpoint(source)", "coordinator.mediaProgress()",
 ):
     assert required in source, required
 assert "mayStart" in policy_source
+assert '"visualPairs"' in source.split("private val PROGRESS_FIELDS", 1)[1]
 for required in (
     "requestScanNotificationAccess", "startBackgroundScan", "controlBackgroundScan",
     "getBackgroundScanState", "consumeScanLaunch", "acknowledgeScanLaunch",
@@ -47,6 +52,7 @@ for required in (
 assert "onNewIntent" in activity_source
 assert "NOTIFICATION_PERMISSION_REQUEST_CODE" in activity_source
 assert "shouldShowRequestPermissionRationale" in activity_source
+assert activity_source.count("ScanForegroundService.requestCheckpoint()") >= 2
 assert 'ScanForegroundService.currentStatus()["active"]' in coordinator_source
 assert "android.permission.INTERNET" not in permissions
 assert "android.permission.MANAGE_EXTERNAL_STORAGE" not in permissions

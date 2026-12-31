@@ -33,25 +33,49 @@ internal class ReceiptStore(private val db: SQLiteDatabase, private val reviews:
         if (!it.moveToFirst()) null else mapOf("ocrTotal" to it.getLong(0),"ocrChecked" to it.getLong(1))
     }
 
+    // During a scan, an unexamined or flagged receipt must remain protected.
+    fun canSelectStaged(session: String, volume: String, id: Long): Boolean {
+        if (status(session) == null) return false
+        return db.rawQuery("""SELECT state FROM receipt_queue
+            WHERE session=? AND volume=? AND media_id=?""",
+            arrayOf(session,volume,id.toString())).use {
+            !it.moveToFirst() || (!it.isNull(0) && it.getString(0) == "clear")
+        }
+    }
+
+    fun requireStagedChoicesSafe(session: String) {
+        if (status(session) == null || db.rawQuery("""SELECT 1 FROM media_choices c
+            JOIN receipt_queue q USING(session,volume,media_id)
+            WHERE c.session=? AND c.decision='select' AND (q.state IS NULL OR q.state<>'clear')
+            LIMIT 1""",arrayOf(session)).use { it.moveToFirst() })
+            throw ReviewDenied("receipt_pending")
+    }
+
     private fun inspect(context: Context, reader: ReceiptReader, row: Cursor,
                         manual: Boolean, guard: () -> Unit): ReceiptFinding {
         guard()
         val failed = ReceiptFinding("failed",0)
+        val missing = ReceiptFinding("missing",0)
         val result = try {
             val uri = with(reviews) { row.currentUri(context) }
             if (uri == null) {
                 if (manual) throw ReviewDenied("source_changed")
-                failed
+                missing
             } else {
                 val finding = reader.read(uri,guard)
                 if (with(reviews) { row.currentUri(context) } != uri) throw ReviewDenied("source_changed")
                 finding
             }
         } catch (e: ReviewDenied) {
-            throw e
+            if (manual || e.reason != "source_changed") throw e
+            // A source may disappear while the user reviews another completed stage.
+            guard()
+            missing
         } catch (_: Exception) {
             // Never forward decoder exceptions, file names or OCR contents.
-            failed
+            guard()
+            if (!manual && runCatching { with(reviews) { row.currentUri(context) } }.getOrNull() == null)
+                missing else failed
         }
         guard()
         return result
@@ -84,7 +108,8 @@ internal class ReceiptStore(private val db: SQLiteDatabase, private val reviews:
             SELECT f.volume,f.media_id,f.source_version,COALESCE(f.generation,-1),COALESCE(f.size,-1),1,
                 CASE WHEN f.receipt='failed' AND q.state='clear' THEN 'uncertain' ELSE q.state END,q.reasons
             FROM receipt_queue q JOIN review_items f USING(session,volume,media_id)
-            WHERE q.session=? AND (f.receipt IS NULL OR f.receipt IN ('failed','clear'))""",arrayOf(session))
+            WHERE q.session=? AND q.state IN ('likely','uncertain','failed','clear')
+            AND (f.receipt IS NULL OR f.receipt IN ('failed','clear'))""",arrayOf(session))
         discard(session)
         removeProtectedChoices()
     }

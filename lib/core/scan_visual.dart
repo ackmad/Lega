@@ -87,88 +87,100 @@ class _ScanVisualState extends State<ScanVisual>
         return Center(
           child: SizedBox.square(
             dimension: size,
-            child: AnimatedBuilder(
-              animation: _orbit,
-              builder: (context, _) {
-                final phase = _orbit.value * 2 * math.pi;
-                return Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Positioned.fill(
-                      child: ExcludeSemantics(
-                        child: CustomPaint(painter: _OrbitGuide(ring)),
-                      ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: ExcludeSemantics(
+                    child: CustomPaint(painter: _OrbitGuide(ring)),
+                  ),
+                ),
+                Positioned.fill(
+                  child: AnimatedBuilder(
+                    animation: _orbit,
+                    builder: (context, _) => Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        for (final (index, icon) in _mediaIcons.indexed)
+                          _OrbitIcon(
+                            index: index,
+                            icon: icon,
+                            size: size,
+                            phase: _orbit.value * 2 * math.pi,
+                            flowing: !still,
+                          ),
+                      ],
                     ),
-                    for (final (index, icon) in _mediaIcons.indexed)
-                      _OrbitIcon(
-                        index: index,
-                        icon: icon,
-                        size: size,
-                        phase: phase,
-                      ),
-                    SizedBox.square(
-                      dimension: ring,
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween(end: value ?? 0),
-                        duration: still
-                            ? Duration.zero
-                            : const Duration(milliseconds: 350),
-                        builder: (context, progress, _) => CustomPaint(
-                          painter: _ScanRing(
-                            value: value == null ? null : progress,
-                            angle: value == null && !still ? phase : 0,
+                  ),
+                ),
+                SizedBox.square(
+                  dimension: ring,
+                  child: value == null
+                      ? RotationTransition(
+                          turns: _orbit,
+                          child: CustomPaint(
+                            painter: const _ScanRing(value: null, angle: 0),
+                          ),
+                        )
+                      : TweenAnimationBuilder<double>(
+                          tween: Tween(end: value),
+                          duration: still
+                              ? Duration.zero
+                              : const Duration(milliseconds: 350),
+                          builder: (context, progress, _) => CustomPaint(
+                            painter: _ScanRing(value: progress, angle: 0),
                           ),
                         ),
-                      ),
-                    ),
-                    Semantics(
-                      label: status,
-                      value: value == null
-                          ? count
-                          : '${(value * 100).floor()}%, $count',
-                      excludeSemantics: true,
-                      child: SizedBox(
-                        width: ring * .77,
-                        height: ring * .70,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                value == null
-                                    ? (widget.paused ? 'Dijeda' : 'Memindai')
-                                    : '${(value * 100).floor()}%',
-                                style: const TextStyle(
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                              Text(
-                                status,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
-                              Text(
-                                count,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.textSecondaryAccessible,
-                                ),
-                              ),
-                            ],
+                ),
+                Semantics(
+                  label: status,
+                  value: value == null
+                      ? count
+                      : '${(value * 100).floor()}%, $count',
+                  excludeSemantics: true,
+                  child: SizedBox(
+                    width: ring * .77,
+                    height: ring * .70,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            value == null
+                                ? (widget.paused ? 'Dijeda' : 'Memindai')
+                                : '${(value * 100).floor()}%',
+                            style: const TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
                           ),
-                        ),
+                          if (value != null ||
+                              (status != 'Dijeda' &&
+                                  status != 'Sedang memindai…'))
+                            Text(
+                              status,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          Text(
+                            count,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondaryAccessible,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                );
-              },
+                  ),
+                ),
+              ],
             ),
           ),
         );
@@ -192,31 +204,40 @@ class _OrbitIcon extends StatelessWidget {
     required this.icon,
     required this.size,
     required this.phase,
+    required this.flowing,
   });
 
   final int index;
   final (IconData, Color) icon;
   final double size, phase;
+  final bool flowing;
 
   @override
   Widget build(BuildContext context) {
     final sparkle = index >= 4;
     final angle =
         [-145.0, -35.0, 35.0, 145.0, -90.0, 90.0][index] * math.pi / 180;
-    final wave = math.sin(phase + index * 1.7);
-    final radius = size * .435;
+    // Each particle fades at both ends, so wrapping the phase is invisible.
+    final t = flowing ? (phase / (2 * math.pi) + index / 6) % 1 : 0.0;
+    final eased = t * t * (3 - 2 * t);
+    final spiralAngle = angle + t * 1.35;
+    final radius = size * (.435 - .40 * eased);
+    final opacity = flowing ? (math.sin(math.pi * t) * 3).clamp(0.0, 1.0) : 1.0;
     final iconSize = size * (sparkle ? .048 : .105);
     return ExcludeSemantics(
       child: Transform.translate(
         offset: Offset(
-          math.cos(angle) * radius,
-          math.sin(angle) * radius + wave * size * .012,
+          math.cos(spiralAngle) * radius,
+          math.sin(spiralAngle) * radius,
         ),
         child: Transform.rotate(
-          angle: wave * .07,
-          child: Opacity(
-            opacity: sparkle ? .65 + .35 * wave : 1,
-            child: Icon(icon.$1, size: iconSize, color: icon.$2),
+          angle: flowing ? t * .35 : 0,
+          child: Transform.scale(
+            scale: 1 - .72 * eased,
+            child: Opacity(
+              opacity: opacity,
+              child: Icon(icon.$1, size: iconSize, color: icon.$2),
+            ),
           ),
         ),
       ),
