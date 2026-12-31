@@ -1,6 +1,8 @@
 # Lega — rencana implementasi
 
-**Status proyek · 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T25 selesai secara otomatis. Lihat [rincian dan checksum](../release-notes-v1.1.0.md) serta [uji penerimaan](uji-android-11-v1.1.md).
+**UI Flutter v2.0** · T26 menerapkan §9. Versi lokal `2.0.0+3` telah dipasang di RMX2101. Lihat [hasil uji release](../release-notes-v2.0.0.md) dan [riwayat debug](todo.md#8-ui-flutter-v20).
+
+**Rilis v1.1 · 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T25 selesai secara otomatis. Lihat [rincian dan checksum](../release-notes-v1.1.0.md) serta [uji penerimaan](uji-android-11-v1.1.md).
 
 Baca [kebutuhan pengguna](../client.md) sebelum memakai rencana ini. Lihat [checklist dan kriteria penerimaan](todo.md) untuk urutan eksekusi. Bila hanya dokumen ini yang tersedia, sasaran utamanya adalah membantu pengguna Android 11 meninjau 40–50 ribu foto, dokumen, dan ruang yang terpakai dengan aman, secara lokal, tanpa biaya API dan tanpa data palsu.
 
@@ -22,7 +24,7 @@ Pada pembukaan pertama, pengguna membaca ringkasan privasi lokal lalu memberi iz
 | OCR lokal | ML Kit Text Recognition Latin dengan model disertakan dalam paket aplikasi. Uji tanpa jaringan sejak pembukaan pertama. Tidak perlu melatih model baru untuk memulai. |
 | Pekerjaan panjang | Layanan Android `dataSync` dimulai atas tindakan pengguna, dengan notifikasi dan checkpoint lokal. Jika notifikasi tidak tersedia, batasi pemindaian saat Lega terbuka. Jangan jadwalkan penghapusan otomatis. |
 
-UI Flutter mulai T02 mengikuti token, layout responsif, gaya ikon, navigasi, dan batas performa di [`desain.md`](../desain.md). Setiap penyimpangan perlu alasan yang terkait kebutuhan aksesibilitas atau perilaku perangkat.
+Mulai T26 gunakan `preview-v2-html/` untuk visual Flutter sesuai §9. Panduan [`desain.md`](../desain.md) mencatat transisi dari V1. Setiap penyimpangan perlu alasan yang terkait kebutuhan aksesibilitas atau perilaku perangkat.
 
 ### Keputusan yang dikunci untuk rilis awal
 
@@ -147,7 +149,7 @@ Cache privat aplikasi lain ditangani pengguna melalui pengaturan Android. Aplika
 
 ## 7. Hal yang masih terbuka
 
-Nama Lega dan token visual V1 tetap berlaku. Uji perangkat diperlukan untuk menilai ukuran batch, baterai, ketepatan kandidat dan kelancaran pada koleksi besar. Siapkan kunci produksi terpisah sebelum distribusi produksi.
+Nama Lega tetap berlaku. Token UI terbaru mengikuti §9. Uji perangkat diperlukan untuk menilai ukuran batch, baterai, ketepatan kandidat dan kelancaran pada koleksi besar. Siapkan kunci produksi terpisah sebelum distribusi produksi.
 
 ### Rujukan teknis resmi
 
@@ -206,3 +208,14 @@ Rujukan kebijakan platform: [tipe foreground service](https://developer.android.
 | Wakelock mempercepat habis baterai | Aktifkan hanya selama scan, lepaskan di semua jalur akhir, gunakan kontrol pause/cancel dan timeout OS. |
 | Nama/jalur pribadi bocor dari notifikasi atau log | Notification content tanpa nama/path; UI saja yang dapat menampilkan ringkas dan menerapkan preferensi penyamaran. |
 | Banyaknya kategori membuat hitungan selesai dobel | Hitung identitas kandidat unik lintas kategori dari indeks, atau hanya laporkan jumlah yang dapat dibuktikan; jangan menjumlah hitungan kategori mentah. |
+
+## 9. Migrasi tampilan Flutter v2.0
+
+Acuan visual tunggal adalah `preview-v2-html/`. Gunakan token theme.css, komponen components.css, struktur index.html dan alur app.js. Panel simulasi, bingkai ponsel, notifikasi tiruan dan data contoh tidak masuk aplikasi.
+
+Audit awal menemukan tema V1 di `lib/core/app_theme.dart`, kartu kategori terpisah di fitur inventory dan documents, ringkasan kapasitas di home serta kontrol pemindaian di Hasil. Preferensi penyamaran tersimpan di Android. Pertahankan sumber data dan perintah v1.1, termasuk validasi tindakan, checkpoint, izin dan pemulihan. Jangan menyamakan ukuran inventaris dengan estimasi ruang bebas.
+
+1. Satukan token, kartu, label status, tombol, sheet, toggle dan kapsul navigasi. Gunakan ukuran adaptif serta area aman Android.
+2. Salin delapan PNG. Bangun Perkenalan, Beranda, Pemindaian dan Hasil dengan progres nyata, banner sesi media/SAF, animasi ringan dan dukungan disableAnimations.
+3. Sesuaikan Detail Kategori dan Filter Lanjutan, Pratinjau, Tinjau Pilihan, Hasil Pembersihan, Pengaturan, Daftar Perlindungan dan Dokumen Lokal. Pertahankan paginasi, OCR manual, perlindungan, konfirmasi sistem, pengukuran ruang dan mode baca saja.
+4. Uji widget, layar sempit, teks besar, pengurangan gerak, penyamaran dan filter. Jalankan format, analisis, semua tes Flutter, build debug dan audit izin. Pisahkan bukti otomatis dari uji Android 11 asli.

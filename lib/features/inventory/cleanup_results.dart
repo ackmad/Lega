@@ -37,6 +37,18 @@ class _CleanupResultsState extends State<_CleanupResults> {
         ? null
         : DateTime.fromMillisecondsSinceEpoch(data.finished!);
     return Scaffold(
+      bottomNavigationBar: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+        child: FilledButton.icon(
+          icon: const Icon(Icons.home_outlined),
+          label: const Text('Kembali ke Beranda'),
+          onPressed: () {
+            widget.inventory.onHome?.call();
+            Navigator.of(context).popUntil((route) => route.isFirst);
+          },
+        ),
+      ),
       appBar: AppBar(
         title: Text(
           'Hasil pembersihan',
@@ -54,19 +66,30 @@ class _CleanupResultsState extends State<_CleanupResults> {
               key: ValueKey(data.offset),
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
               children: [
-                Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(22),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [AppColors.infoSurface, AppColors.surface],
-                    ),
-                  ),
+                Panel(
+                  padding: 18,
+                  hero: true,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Center(
+                        child: CircleAvatar(
+                          radius: 30,
+                          backgroundColor: AppColors.surface,
+                          child: Icon(
+                            data.verified == data.count && data.keepers != false
+                                ? Icons.check_circle_rounded
+                                : Icons.info_rounded,
+                            size: 40,
+                            color:
+                                data.verified == data.count &&
+                                    data.keepers != false
+                                ? AppColors.safe
+                                : AppColors.caution,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       Text(
                         'Dipilih · ${data.count} media · ${formatStorageBytes(data.bytes)}',
                       ),
@@ -95,10 +118,35 @@ class _CleanupResultsState extends State<_CleanupResults> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Text('Gagal · ${data.failed}'),
-                Text('Dibatalkan · ${data.cancelled}'),
-                Text('Belum pasti · ${data.unknown}'),
-                Text('Tidak diajukan · ${data.skipped}'),
+                Panel(
+                  padding: 4,
+                  child: Column(
+                    children: [
+                      SettingsRow(
+                        Icons.error_outline_rounded,
+                        'Gagal · ${data.failed}',
+                        tint: data.failed > 0
+                            ? AppColors.error
+                            : AppColors.textSecondary,
+                      ),
+                      SettingsRow(
+                        Icons.cancel_outlined,
+                        'Dibatalkan · ${data.cancelled}',
+                        tint: AppColors.textSecondary,
+                      ),
+                      SettingsRow(
+                        Icons.help_outline_rounded,
+                        'Belum pasti · ${data.unknown}',
+                        tint: AppColors.caution,
+                      ),
+                      SettingsRow(
+                        Icons.remove_circle_outline,
+                        'Tidak diajukan · ${data.skipped}',
+                        tint: AppColors.textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 12),
                 if (data.keepers case final checked?) ...[
                   Text(

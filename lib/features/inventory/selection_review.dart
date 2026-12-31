@@ -76,9 +76,7 @@ class _SelectionReviewState extends State<_SelectionReview> {
             child: const Text('Kembali'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.textOnPastel,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.infoText),
             onPressed: () {
               if (!dismissed) {
                 dismissed = true;
@@ -268,23 +266,11 @@ class _SelectionReviewState extends State<_SelectionReview> {
                     'Daftar pilihan kosong. Semua file tetap di tempatnya.',
                   )
                 else ...[
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(22),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          reason != null
-                              ? AppColors.cautionSurface
-                              : plan != null
-                              ? AppColors.safeSurface
-                              : AppColors.infoSurface,
-                          AppColors.surface,
-                        ],
-                      ),
-                    ),
+                  Panel(
+                    padding: 18,
+                    hero: reason == null,
+                    color: AppColors.cautionSurface,
+                    border: AppColors.peachBorder,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -303,7 +289,7 @@ class _SelectionReviewState extends State<_SelectionReview> {
                         const SizedBox(height: 8),
                         Text(
                           '${data.count} media · ${formatStorageBytes(data.bytes)}',
-                          style: theme.titleMedium,
+                          style: theme.headlineSmall,
                         ),
                         if (data.unknown > 0)
                           Text('${data.unknown} file tanpa ukuran'),
@@ -332,7 +318,7 @@ class _SelectionReviewState extends State<_SelectionReview> {
                   FilledButton(
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(0, 48),
-                      backgroundColor: AppColors.textOnPastel,
+                      backgroundColor: AppColors.infoText,
                     ),
                     onPressed: busy ? null : () => _run(validate: true),
                     child: Text(
@@ -344,7 +330,7 @@ class _SelectionReviewState extends State<_SelectionReview> {
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         minimumSize: const Size(0, 48),
-                        backgroundColor: AppColors.textOnPastel,
+                        backgroundColor: AppColors.infoText,
                       ),
                       onPressed: busy ? null : _confirm,
                       icon: const Icon(Icons.delete_outline_rounded),
@@ -371,49 +357,67 @@ class _SelectionReviewState extends State<_SelectionReview> {
                       ],
                     ),
                   ],
+                  const SizedBox(height: 16),
+                  Text(
+                    'Daftar Media Terpilih (${data.count})',
+                    style: theme.titleMedium,
+                  ),
                   for (final (index, entry) in data.rows.indexed) ...[
                     const SizedBox(height: 14),
-                    if (issue == (entry.volume, entry.id))
-                      Text('Perlu ditinjau', style: theme.titleSmall),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${data.offset + index + 1}. ',
-                          style: theme.titleMedium,
-                        ),
-                        Expanded(
-                          child: Text(
-                            entry.name ?? 'Tanpa nama',
-                            style: theme.titleMedium,
+                    Panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (issue == (entry.volume, entry.id))
+                            const StatusPill('Perlu ditinjau', caution: true),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${data.offset + index + 1}. ',
+                                style: theme.titleMedium,
+                              ),
+                              Expanded(
+                                child: Text(
+                                  widget.inventory.masked
+                                      ? 'Media disamarkan'
+                                      : entry.name ?? 'Tanpa nama',
+                                  style: theme.titleMedium,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      "${entry.volume == 'external_primary' ? 'Internal' : entry.volume} · ${entry.folder ?? 'Folder tidak diketahui'}",
-                    ),
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          entry.size == null
-                              ? 'Ukuran tidak diketahui'
-                              : formatStorageBytes(entry.size!),
-                        ),
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(0, 48),
-                            foregroundColor: AppColors.textPrimary,
+                          if (!widget.inventory.masked)
+                            Text(
+                              "${entry.volume == 'external_primary' ? 'Internal' : entry.volume} · ${entry.folder ?? 'Folder tidak diketahui'}",
+                            ),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                entry.size == null
+                                    ? 'Ukuran tidak diketahui'
+                                    : formatStorageBytes(entry.size!),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  foregroundColor: AppColors.textPrimary,
+                                ),
+                                onPressed: busy
+                                    ? null
+                                    : () => _run(remove: entry),
+                                icon: const Icon(
+                                  Icons.remove_circle_outline_rounded,
+                                ),
+                                label: const Text('Keluarkan'),
+                              ),
+                            ],
                           ),
-                          onPressed: busy ? null : () => _run(remove: entry),
-                          icon: const Icon(Icons.remove_circle_outline_rounded),
-                          label: const Text('Keluarkan'),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                    const Divider(color: AppColors.border),
                   ],
                 ],
               ],

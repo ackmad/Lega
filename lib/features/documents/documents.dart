@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/android_app_service.dart';
 import '../../core/app_theme.dart';
+import '../../core/pastel.dart';
 import '../../core/storage_stats.dart';
 
 class DocumentsCard extends StatelessWidget {
@@ -18,65 +19,20 @@ class DocumentsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context).textTheme;
-    return Material(
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
-      child: Ink(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFE0F2FE), AppColors.surface],
-          ),
-        ),
-        child: InkWell(
-          onTap: !enabled
-              ? null
-              : () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const _Documents()),
-                ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(
-                        Icons.folder_rounded,
-                        color: AppColors.info,
-                      ),
-                    ),
-                    const Spacer(),
-                    const Icon(Icons.chevron_right_rounded),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  settings ? 'Sumber dokumen' : 'Dokumen',
-                  style: theme.titleMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  settings
-                      ? 'Pilih atau lepas akses baca ke file atau folder lokal. Melepas akses juga menghapus indeks dokumen.'
-                      : 'File atau folder lokal · Baca saja',
-                  style: theme.labelMedium,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+    void open() => Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const _Documents()));
+    return settings
+        ? SettingsRow(
+            Icons.folder_open_rounded,
+            'Sumber dokumen',
+            subtitle: 'Pilih atau lepas akses baca ke file atau folder lokal.',
+            onTap: enabled ? open : null,
+            tint: AppColors.info,
+          )
+        : CategoryCard(CategoryStyle.document, 'Dokumen', const [
+            'File atau folder lokal · Baca saja',
+          ], onTap: enabled ? open : null);
   }
 }
 
@@ -213,25 +169,21 @@ class _DocumentScanStatusState extends State<DocumentScanStatus>
       return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _active
-                ? 'Pemindaian dokumen berlangsung'
-                : 'Pemindaian dokumen dijeda',
-            style: Theme.of(context).textTheme.titleMedium,
+      child: ScanBanner(
+        title: _active
+            ? 'Pemindaian dokumen berlangsung'
+            : 'Pemindaian dokumen dijeda',
+        paused: !_active,
+        detail: status?['processed'] is int
+            ? '${status?['processed']} entri diperiksa'
+            : '',
+        action: TextButton(
+          onPressed: () =>
+              openLocalDocumentScan(context, session, resume: !_active),
+          child: Text(
+            _active ? 'Buka Pemindaian' : 'Lanjutkan pemindaian dokumen',
           ),
-          if (status?['processed'] case final int count)
-            Text('$count entri diperiksa'),
-          TextButton(
-            onPressed: () =>
-                openLocalDocumentScan(context, session, resume: !_active),
-            child: Text(
-              _active ? 'Buka Pemindaian' : 'Lanjutkan pemindaian dokumen',
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -280,11 +232,14 @@ class _Document {
     return 'Diubah ${day.day}/${day.month}/${day.year}';
   }
 
-  Widget details(BuildContext context) => Column(
+  Widget details(BuildContext context, {required bool masked}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(name, style: Theme.of(context).textTheme.titleMedium),
-      if (folder.isNotEmpty) Text(folder),
+      Text(
+        masked ? 'Dokumen disamarkan' : name,
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      if (!masked && folder.isNotEmpty) Text(folder),
       Text(
         '${_types[kind]} · ${size == null ? "Ukuran tidak diketahui" : formatStorageBytes(size!)}',
       ),
@@ -752,6 +707,7 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
         MaterialPageRoute<void>(
           builder: (_) => _Preview(
             item: item,
+            masked: page!.masked,
             text: text,
             truncated: result['truncated'] == true,
           ),
@@ -792,8 +748,21 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(data.source, style: Theme.of(context).textTheme.titleMedium),
-        Text('${data.processed} entri diperiksa · ${data.skipped} dilewati'),
+        if (!data.ready && data.state != 'cancelled')
+          ScanVisual(value: null, paused: !busy, processed: data.processed),
+        Panel(
+          hero: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(data.source, style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                '${data.processed} entri diperiksa · ${data.skipped} dilewati',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
         if (data.ready)
           const Text(
             'Hasil saat dipindai. Pilih ulang sumber untuk memperbarui daftar.',
@@ -841,16 +810,26 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
           for (final item in data.rows)
             InkWell(
               onTap: busy ? null : () => _preview(item),
-              child: Container(
-                decoration: const BoxDecoration(
-                  border: Border(bottom: BorderSide(color: AppColors.border)),
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: Row(
-                  children: [
-                    Expanded(child: item.details(context)),
-                    const Icon(Icons.chevron_right_rounded),
-                  ],
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Panel(
+                  padding: 12,
+                  child: Row(
+                    children: [
+                      const CircleAvatar(
+                        backgroundColor: AppColors.infoSurface,
+                        child: Icon(
+                          Icons.description_outlined,
+                          color: AppColors.infoText,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: item.details(context, masked: data.masked),
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -903,11 +882,11 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
             children: [
-              const Text(
-                'Baca saja',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: StatusPill(
+                  'Baca saja',
+                  icon: Icons.lock_outline_rounded,
                 ),
               ),
               const SizedBox(height: 6),
@@ -921,7 +900,7 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
                 children: [
                   FilledButton(
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.textOnPastel,
+                      backgroundColor: AppColors.infoText,
                       minimumSize: const Size(0, 48),
                     ),
                     onPressed: busy
@@ -977,10 +956,11 @@ class _Preview extends StatefulWidget {
     required this.item,
     required this.text,
     required this.truncated,
+    required this.masked,
   });
   final _Document item;
   final String? text;
-  final bool truncated;
+  final bool truncated, masked;
   @override
   State<_Preview> createState() => _PreviewState();
 }
@@ -1018,7 +998,10 @@ class _PreviewState extends State<_Preview> with WidgetsBindingObserver {
           child: ListView(
             padding: const EdgeInsets.all(18),
             children: [
-              widget.item.details(context),
+              Panel(
+                hero: true,
+                child: widget.item.details(context, masked: widget.masked),
+              ),
               const SizedBox(height: 8),
               const Text('Baca saja · Dokumen tidak masuk daftar pembersihan.'),
               const SizedBox(height: 18),

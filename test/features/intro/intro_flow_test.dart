@@ -46,7 +46,7 @@ void main() {
         tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
         'Lega',
       );
-      expect(find.text('Privasi diutamakan'), findsOneWidget);
+      expect(find.text('Beri HP-mu ruang bernapas.'), findsOneWidget);
 
       await tester.ensureVisible(find.text('Berikan Akses & Mulai'));
       await tester.pumpAndSettle();

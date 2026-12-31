@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/android_app_service.dart';
 import '../../core/app_theme.dart';
+import '../../core/pastel.dart';
 import '../../core/storage_stats.dart';
 import '../documents/documents.dart';
 import '../inventory/inventory_results.dart';
@@ -25,7 +26,18 @@ class StorageHomePage extends StatefulWidget {
 
 class _StorageHomePageState extends State<StorageHomePage>
     with WidgetsBindingObserver {
-  late final _inventory = MediaInventory(appService: widget.appService);
+  late final _inventory = MediaInventory(
+    appService: widget.appService,
+    onHome: _returnHome,
+  );
+  void _returnHome() {
+    if (!mounted) return;
+    setState(() {
+      _selectedDestination = 0;
+      _showScan = false;
+    });
+  }
+
   late final StreamSubscription<String> _controls;
   bool _showScan = false;
   bool _background = false;
@@ -98,11 +110,6 @@ class _StorageHomePageState extends State<StorageHomePage>
     }
     unawaited(_takePendingScanLaunch());
   }
-
-  void _showResults() => setState(() {
-    _selectedDestination = 1;
-    _showScan = false;
-  });
 
   void _openScan() => setState(() {
     _showScan = true;
@@ -257,7 +264,7 @@ class _StorageHomePageState extends State<StorageHomePage>
       _homeContent(context),
       InventoryResults(
         inventory: _inventory,
-        onHome: () => setState(() => _selectedDestination = 0),
+        onHome: _returnHome,
         onScan: _startMediaScan,
         onOpenScan: _showScan ? null : _openScan,
       ),
@@ -280,9 +287,9 @@ class _StorageHomePageState extends State<StorageHomePage>
                 border: Border.all(color: AppColors.border),
                 boxShadow: const [
                   BoxShadow(
-                    color: Color(0x0A0F172A),
-                    blurRadius: 12,
-                    offset: Offset(0, 3),
+                    color: Color(0x140F172A),
+                    blurRadius: 24,
+                    offset: Offset(0, 8),
                   ),
                 ],
               ),
@@ -296,7 +303,10 @@ class _StorageHomePageState extends State<StorageHomePage>
                       _showScan = false;
                     });
                   },
-                  height: 68,
+                  height: 64,
+                  animationDuration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
                   destinations: const [
                     NavigationDestination(
                       icon: Icon(Icons.home_outlined),
@@ -309,8 +319,8 @@ class _StorageHomePageState extends State<StorageHomePage>
                       label: 'Hasil',
                     ),
                     NavigationDestination(
-                      icon: Icon(Icons.tune_outlined),
-                      selectedIcon: Icon(Icons.tune_rounded),
+                      icon: Icon(Icons.settings_outlined),
+                      selectedIcon: Icon(Icons.settings_rounded),
                       label: 'Pengaturan',
                     ),
                   ],
@@ -339,52 +349,71 @@ class _StorageHomePageState extends State<StorageHomePage>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Penyimpanan',
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                    ),
+                BrandHeader(
+                  actions: [
                     IconButton(
                       tooltip: 'Perbarui kapasitas',
                       onPressed: _isLoading ? null : _readStorageStats,
                       icon: const Icon(Icons.refresh_rounded),
-                      color: AppColors.info,
+                    ),
+                    IconButton(
+                      tooltip: 'Buka pengaturan',
+                      onPressed: () => setState(() {
+                        _selectedDestination = 2;
+                        _showScan = false;
+                      }),
+                      icon: const Icon(Icons.settings_outlined),
                     ),
                   ],
                 ),
                 const SizedBox(height: 14),
                 _heroCard(context),
-                const DocumentScanStatus(),
-                if (_inventory.allowed) ...[
-                  const SizedBox(height: 14),
-                  if (_inventory.running || _inventory.paused)
-                    MediaScanStatus(inventory: _inventory, onOpen: _openScan),
-                  if (!_inventory.running)
-                    ScanButton(inventory: _inventory, onScan: _startMediaScan),
-                  if (_inventory.page case final page?) ...[
-                    const SizedBox(height: 12),
-                    InventoryCards(
-                      page: page,
-                      inventory: _inventory,
-                      onTap: _showResults,
-                    ),
-                  ],
+                if (_hasReadError) ...[
+                  const SizedBox(height: 12),
+                  _errorNotice(context, hasPreviousMeasurement: _stats != null),
                 ],
-                const SizedBox(height: 14),
-                _mediaAccessCard(context),
+                if (_mediaAccess != MediaAccess.full) ...[
+                  const SizedBox(height: 12),
+                  _mediaAccessCard(context),
+                ],
+                if (_inventory.allowed &&
+                    (_inventory.running || _inventory.paused)) ...[
+                  const SizedBox(height: 12),
+                  MediaScanStatus(inventory: _inventory, onOpen: _openScan),
+                ],
+                const DocumentScanStatus(),
+                const SizedBox(height: 18),
+                Text(
+                  'Kategori Pembersihan',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 10),
+                if (_inventory.allowed && _inventory.page != null)
+                  InventoryCards(
+                    page: _inventory.page!,
+                    inventory: _inventory,
+                    review: false,
+                  )
+                else
+                  CategoryGrid([
+                    for (final item in const [
+                      (CategoryStyle.duplicate, 'Duplikat'),
+                      (CategoryStyle.similar, 'Foto mirip'),
+                      (CategoryStyle.screenshot, 'Screenshot'),
+                      (CategoryStyle.receipt, 'Bukti transfer'),
+                      (CategoryStyle.large, 'File besar'),
+                    ])
+                      CategoryCard(item.$1, item.$2, [
+                        _inventory.running
+                            ? 'Sedang dipindai'
+                            : _inventory.allowed
+                            ? 'Belum dipindai'
+                            : 'Perlu izin media',
+                      ]),
+                    DocumentsCard(enabled: !_inventory.busy),
+                  ]),
                 const SizedBox(height: 12),
                 _cacheSettingsCard(context),
-                const SizedBox(height: 12),
-                ProtectionSettings(inventory: _inventory),
-                const SizedBox(height: 12),
-                DocumentsCard(enabled: !_inventory.busy, settings: true),
-                if (_inventory.page == null) ...[
-                  const SizedBox(height: 12),
-                  DocumentsCard(enabled: !_inventory.busy),
-                ],
                 if (_isLoading && _stats != null) ...[
                   const SizedBox(height: 10),
                   _refreshStatus(context),
@@ -399,10 +428,6 @@ class _StorageHomePageState extends State<StorageHomePage>
                   ),
                   const SizedBox(height: 14),
                   _measurementDetails(context, stats),
-                ],
-                if (_hasReadError) ...[
-                  const SizedBox(height: 14),
-                  _errorNotice(context, hasPreviousMeasurement: _stats != null),
                 ],
               ],
             ),
@@ -424,25 +449,43 @@ class _StorageHomePageState extends State<StorageHomePage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const BrandHeader(title: 'Pengaturan'),
+                const SizedBox(height: 18),
                 Text(
-                  'Pengaturan',
-                  style: Theme.of(context).textTheme.headlineSmall,
+                  'Privasi & Akses',
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 _mediaAccessCard(context),
-                TextButton.icon(
-                  onPressed: () => _openSystemSettings(
-                    widget.appService.openNotificationSettings,
+                const SizedBox(height: 10),
+                Panel(
+                  padding: 6,
+                  child: Column(
+                    children: [
+                      SettingsRow(
+                        Icons.notifications_outlined,
+                        'Izin notifikasi pemindaian',
+                        subtitle: 'Atur notifikasi progres di Android.',
+                        onTap: () => _openSystemSettings(
+                          widget.appService.openNotificationSettings,
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      DocumentsCard(enabled: !_inventory.busy, settings: true),
+                    ],
                   ),
-                  icon: const Icon(Icons.notifications_outlined),
-                  label: const Text('Izin notifikasi pemindaian'),
                 ),
-                const SizedBox(height: 12),
-                _cacheSettingsCard(context),
-                const SizedBox(height: 12),
+                const SizedBox(height: 18),
+                Text(
+                  'Preferensi & Data',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 10),
                 ProtectionSettings(inventory: _inventory),
-                const SizedBox(height: 12),
-                DocumentsCard(enabled: !_inventory.busy, settings: true),
+                const SizedBox(height: 18),
+                Text('Sistem', style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 10),
+                _cacheSettingsCard(context),
               ],
             ),
           ),
@@ -512,6 +555,7 @@ class _StorageHomePageState extends State<StorageHomePage>
       icon: Icons.settings_suggest_outlined,
       iconColor: AppColors.info,
       actionIcon: Icons.open_in_new_rounded,
+      cache: true,
       title: 'Cache aplikasi lain',
       message:
           'Buka Pengaturan Android, pilih aplikasi, lalu pilih Hapus cache. Nama menu dapat berbeda menurut perangkat. Jangan pilih Hapus data.',
@@ -522,88 +566,120 @@ class _StorageHomePageState extends State<StorageHomePage>
 
   Widget _heroCard(BuildContext context) {
     final stats = _stats;
-    final available = stats == null
+    final fraction = stats == null || stats.totalBytes <= 0
         ? null
-        : formatStorageBytes(stats.availableBytes);
-    final total = stats == null ? null : formatStorageBytes(stats.totalBytes);
-
+        : (stats.usedBytes / stats.totalBytes).clamp(0.0, 1.0);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.heroMint, AppColors.heroCyan, AppColors.heroBlue],
-        ),
-        borderRadius: BorderRadius.circular(24),
+        gradient: AppColors.hero,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x240EA5E9),
+            blurRadius: 24,
+            offset: Offset(0, 10),
+          ),
+        ],
+        borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Tersedia untuk aplikasi',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: AppColors.textOnPastel,
+          Text('Penyimpanan', style: Theme.of(context).textTheme.titleSmall),
+          if (stats == null)
+            Text(
+              _isLoading
+                  ? 'Membaca kapasitas perangkat'
+                  : 'Data belum tersedia',
+            )
+          else ...[
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  formatStorageBytes(stats.usedBytes),
+                  style: const TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
                   ),
                 ),
-              ),
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppColors.surface.withValues(alpha: 0.86),
-                  borderRadius: BorderRadius.circular(12),
+                Text(
+                  '${formatStorageBytes(stats.totalBytes)} total',
+                  style: const TextStyle(color: AppColors.textPrimary),
                 ),
-                child: const Icon(
-                  Icons.storage_rounded,
-                  color: AppColors.info,
-                  size: 24,
+              ],
+            ),
+            if (fraction != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Semantics(
+                      label: 'Penyimpanan terpakai',
+                      value: '${(100 * fraction).round()}%',
+                      child: Container(
+                        height: 10,
+                        alignment: Alignment.centerLeft,
+                        decoration: BoxDecoration(
+                          color: Colors.white60,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: FractionallySizedBox(
+                          widthFactor: fraction,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [Colors.white, AppColors.infoSurface],
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment(fraction * 2 - 1, 0),
+                      child: const CircleAvatar(
+                        radius: 7,
+                        backgroundColor: Colors.white,
+                        child: CircleAvatar(
+                          radius: 4,
+                          backgroundColor: AppColors.teal,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (stats == null && _isLoading)
+            Wrap(
+              spacing: 6,
+              children: [
+                Text(
+                  formatStorageBytes(stats.availableBytes),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const Text(
+                  'Tersedia untuk aplikasi',
+                  style: TextStyle(color: AppColors.textPrimary),
+                ),
+              ],
+            ),
             Text(
-              'Membaca kapasitas perangkat',
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                color: AppColors.textOnPastel,
-                fontWeight: FontWeight.w600,
-              ),
-            )
-          else if (stats == null)
-            Text(
-              'Data belum tersedia',
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                color: AppColors.textOnPastel,
-                fontWeight: FontWeight.w600,
-              ),
-            )
-          else
-            Text(
-              available!,
+              'Volume utama · ${_formatMeasuredAt(stats.measuredAt)}',
               style: const TextStyle(
+                fontSize: 12,
                 color: AppColors.textOnPastel,
-                fontSize: 36,
-                fontWeight: FontWeight.w800,
-                height: 1.1,
               ),
             ),
-          const SizedBox(height: 6),
-          Text(
-            stats == null
-                ? (_isLoading
-                      ? 'Mengukur volume internal bersama.'
-                      : 'Kapasitas akan tampil setelah pengukuran berhasil.')
-                : '$total total',
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(color: AppColors.textOnPastel),
-          ),
+          ],
+          if (_inventory.allowed && !_inventory.running) ...[
+            const SizedBox(height: 14),
+            ScanButton(inventory: _inventory, onScan: _startMediaScan),
+          ],
         ],
       ),
     );
@@ -670,7 +746,7 @@ class _StorageHomePageState extends State<StorageHomePage>
           _DetailLine(
             icon: Icons.sd_storage_outlined,
             label: 'Volume internal bersama',
-            value: stats.volumePath,
+            value: _inventory.masked ? 'Lokasi disamarkan' : stats.volumePath,
           ),
           const SizedBox(height: 8),
           _DetailLine(
@@ -780,6 +856,7 @@ class _ActionCard extends StatelessWidget {
     required this.message,
     required this.actionLabel,
     required this.onPressed,
+    this.cache = false,
     this.secondaryLabel,
     this.onSecondaryPressed,
   });
@@ -791,51 +868,23 @@ class _ActionCard extends StatelessWidget {
   final String message;
   final String actionLabel;
   final VoidCallback? onPressed;
+  final bool cache;
   final String? secondaryLabel;
   final VoidCallback? onSecondaryPressed;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(20),
-      ),
+    return Panel(
+      padding: 6,
+      gradient: cache
+          ? const LinearGradient(
+              colors: [AppColors.safeSurface, AppColors.infoSurface],
+            )
+          : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppColors.infoSurface,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, color: iconColor, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 4),
-                    Text(
-                      message,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
+          SettingsRow(icon, title, subtitle: message, tint: iconColor),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(

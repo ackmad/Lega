@@ -255,12 +255,13 @@ void main() {
       await tap(tester, 'Screenshot');
       expect(requests.single['category'], 'screenshots');
       expect(find.textContaining('Screenshot dari nama'), findsOneWidget);
+      await tap(tester, 'Filter Lanjutan');
       await tap(tester, 'WhatsApp');
       await tap(tester, 'Rentang khusus');
       await tester.enterText(find.byType(TextFormField).first, '31/02/2025');
       await tester.enterText(find.byType(TextFormField).last, '01/03/2025');
       await tap(tester, 'Terapkan');
-      expect(requests.length, 2);
+      expect(requests.length, 1);
       await tester.enterText(find.byType(TextFormField).first, '01/03/2025');
       await tap(tester, 'Terapkan');
       expect(requests.last['source'], 'whatsapp');
@@ -270,7 +271,9 @@ void main() {
         DateTime(2025, 3, 1).millisecondsSinceEpoch,
       );
       expect(requests.last['end'], DateTime(2025, 3, 2).millisecondsSinceEpoch);
+      await tap(tester, 'Filter Lanjutan');
       await tap(tester, 'Tanpa tanggal');
+      await tap(tester, 'Terapkan');
       expect(requests.last['date'], 'unknown');
       expect(requests.last['start'], isNull);
       expect(find.text('Tanggal tidak diketahui'), findsOneWidget);
@@ -281,6 +284,26 @@ void main() {
       expect(find.text('uji.jpg'), findsNothing);
     },
   );
+  testWidgets(
+    'advanced filter changes are local until applied and reset clears both fields',
+    (tester) async {
+      await launch(tester);
+      await tap(tester, 'Foto WhatsApp');
+      await tap(tester, 'Filter Lanjutan');
+      await tap(tester, 'Tanpa tanggal');
+      await tester.tap(find.byTooltip('Tutup filter'));
+      await tester.pumpAndSettle();
+      expect(requests.single['source'], 'whatsapp');
+      await tap(tester, 'Filter Lanjutan');
+      await tap(tester, 'Tanpa tanggal');
+      await tap(tester, 'Reset');
+      await tap(tester, 'Terapkan');
+      expect(requests.last['date'], 'all');
+      expect(requests.last['source'], 'all');
+      expect(requests.length, 2);
+    },
+  );
+
   testWidgets('a stale photo response never shows filenames', (tester) async {
     malformed = true;
     await launch(tester);
@@ -327,7 +350,9 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await launch(tester);
       await tap(tester, 'Screenshot');
+      await tap(tester, 'Filter Lanjutan');
       await tap(tester, 'Sumber tak dikenal');
+      await tap(tester, 'Terapkan');
       expect(requests.last['source'], 'unknown');
       await tester.scrollUntilVisible(
         find.text('Sumber tidak diketahui'),

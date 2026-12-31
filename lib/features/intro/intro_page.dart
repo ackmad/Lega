@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_theme.dart';
+import '../../core/pastel.dart';
 
 class IntroPage extends StatelessWidget {
   const IntroPage({
@@ -33,45 +34,33 @@ class IntroPage extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 520),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      'Privasi diutamakan',
-                      style: Theme.of(context).textTheme.headlineSmall,
+                    const BrandHeader(),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 44),
+                      child: Text(
+                        'Kenangan Rapi, HP Lega',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Analisis berjalan 100% lokal di perangkat. Aplikasi tidak menggunakan akses internet dan tidak mengunggah file.',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 20),
-                    _IntroInfoCard(
-                      icon: Icons.phone_android_rounded,
-                      title: 'Data tetap lokal',
-                      message:
-                          'Tidak ada akun atau unggahan. Informasi yang dibaca aplikasi tetap di perangkat.',
-                      color: AppColors.infoSurface,
-                      iconColor: AppColors.info,
-                    ),
-                    const SizedBox(height: 12),
-                    _IntroInfoCard(
-                      icon: Icons.photo_library_outlined,
-                      title: 'Izin media sesuai pilihan Anda',
-                      message:
-                          'Izin foto dan video dibutuhkan untuk membaca media melalui penyimpanan Android. Memindai tidak memilih atau mengubah file.',
-                      color: AppColors.safeSurface,
-                      iconColor: AppColors.safe,
-                    ),
-                    const SizedBox(height: 12),
-                    _IntroInfoCard(
-                      icon: Icons.storage_rounded,
-                      title: 'Dokumen memakai pemilih terpisah',
-                      message:
-                          'Folder dibuka melalui pemilih Android. Sumber yang tidak dapat dipastikan lokal akan ditolak.',
-                      color: AppColors.infoSurface,
-                      iconColor: AppColors.info,
-                    ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
+                    if (!permissionDenied) ...[
+                      const Center(child: LayerArt()),
+                      Text(
+                        'Beri HP-mu ruang bernapas.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Temukan foto duplikat, foto mirip, dan file besar. Semua diproses di HP Anda.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 14),
+                      const _Features(),
+                      const SizedBox(height: 16),
+                    ],
                     if (permissionDenied) ...[
                       _PermissionBlockedCard(
                         message: permissionMessage,
@@ -83,20 +72,21 @@ class IntroPage extends StatelessWidget {
                             : onOpenAppSettings,
                       ),
                     ] else
-                      SizedBox(
-                        width: double.infinity,
+                      DecoratedBox(
+                        decoration: const BoxDecoration(
+                          gradient: AppColors.welcome,
+                          borderRadius: BorderRadius.all(Radius.circular(32)),
+                        ),
                         child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.transparent,
+                            minimumSize: const Size(0, 54),
+                          ),
                           onPressed: isRequestingAccess
                               ? null
                               : onRequestMediaAccess,
-                          icon: isRequestingAccess
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.photo_library_outlined),
+                          iconAlignment: IconAlignment.end,
+                          icon: const Icon(Icons.arrow_forward_rounded),
                           label: Text(
                             isRequestingAccess
                                 ? 'Menunggu izin Android'
@@ -104,6 +94,12 @@ class IntroPage extends StatelessWidget {
                           ),
                         ),
                       ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Izinkan akses foto dan video untuk memindai. Akses dokumen bersifat opsional dan dipilih terpisah.',
+                      style: Theme.of(context).textTheme.labelMedium,
+                      textAlign: TextAlign.center,
+                    ),
                     const SizedBox(height: 8),
                     SizedBox(
                       width: double.infinity,
@@ -124,6 +120,78 @@ class IntroPage extends StatelessWidget {
       ),
     );
   }
+}
+
+class _Features extends StatelessWidget {
+  const _Features();
+  static const items = [
+    (Icons.shield_outlined, '100% Lokal\n(Tanpa Internet)', AppColors.safe),
+    (Icons.folder_open_rounded, 'Dokumen\nBaca-Saja (SAF)', AppColors.info),
+    (Icons.manage_accounts_outlined, 'Tanpa Hapus\nOtomatis', AppColors.info),
+  ];
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      if (box.maxWidth < 310 ||
+          MediaQuery.textScalerOf(context).scale(11) > 14) {
+        return Panel(
+          padding: 6,
+          child: Column(
+            children: [
+              for (final item in items)
+                SettingsRow(
+                  item.$1,
+                  item.$2.replaceAll('\n', ' '),
+                  tint: item.$3,
+                ),
+            ],
+          ),
+        );
+      }
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, item) in items.indexed) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: Panel(
+                  padding: 8,
+                  radius: 16,
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: i == 0
+                              ? AppColors.safePill
+                              : AppColors.infoSurface,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(item.$1, size: 18, color: item.$3),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        item.$2,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                          height: 1.3,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _PermissionBlockedCard extends StatelessWidget {
@@ -180,57 +248,4 @@ class _PermissionBlockedCard extends StatelessWidget {
       ],
     ),
   );
-}
-
-class _IntroInfoCard extends StatelessWidget {
-  const _IntroInfoCard({
-    required this.icon,
-    required this.title,
-    required this.message,
-    required this.color,
-    required this.iconColor,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final Color color;
-  final Color iconColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: iconColor, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(message, style: Theme.of(context).textTheme.bodyMedium),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

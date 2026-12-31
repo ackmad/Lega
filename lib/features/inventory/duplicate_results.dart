@@ -5,210 +5,126 @@ class InventoryCards extends StatelessWidget {
     super.key,
     required this.page,
     required this.inventory,
-    this.onTap,
+    this.review = true,
   });
 
   final InventoryPage page;
   final MediaInventory inventory;
-  final VoidCallback? onTap;
+  final bool review;
 
   @override
   Widget build(BuildContext context) {
-    final files = InventorySummary(page: page, onTap: onTap);
     final summary = page.duplicates;
-    if (summary == null && page.photos == null)
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          files,
-          const SizedBox(height: 8),
-          const Text('Pindai ulang dari Beranda untuk memeriksa duplikat.'),
-          if (onTap != null) ...[
-            const SizedBox(height: 12),
-            DocumentsCard(enabled: !inventory.busy),
-          ],
-        ],
-      );
-    final theme = Theme.of(context).textTheme;
-    final duplicates = summary == null
-        ? null
-        : Material(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(22),
-            clipBehavior: Clip.antiAlias,
-            child: Ink(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFFCFFAFE), AppColors.surface],
-                ),
-              ),
-              child: InkWell(
-                onTap: inventory.busy
-                    ? null
-                    : () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => _DuplicatePage(
-                            inventory: inventory,
-                            session: page.session,
-                            summary: summary,
-                            partial: page.partial,
-                          ),
-                        ),
-                      ),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: AppColors.surface,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(
-                              Icons.copy_rounded,
-                              color: Color(0xFF0891B2),
-                            ),
-                          ),
-                          const Spacer(),
-                          const Icon(Icons.chevron_right_rounded),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Text('Duplikat', style: theme.titleMedium),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${summary.groups} grup · ${summary.files} file',
-                        style: theme.labelMedium,
-                      ),
-                      if (summary.files > 0)
-                        Text(
-                          'Total ${formatStorageBytes(summary.bytes)}',
-                          style: theme.labelMedium,
-                        ),
-                      if (summary.failed + summary.skipped > 0)
-                        Text(
-                          'Pemeriksaan sebagian',
-                          style: theme.labelMedium?.copyWith(
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                      if (page.partial) const Text('Akses terbatas'),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
     final similar = page.similar;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final single =
-            box.maxWidth < 340 ||
-            MediaQuery.textScalerOf(context).scale(16) > 20;
-        final width = single ? box.maxWidth : (box.maxWidth - 12) / 2;
-        return Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            if (duplicates != null) SizedBox(width: width, child: duplicates),
-            if (similar != null)
-              SizedBox(
-                width: width,
-                child: _SimilarCard(
-                  inventory: inventory,
-                  session: page.session,
-                  summary: similar,
-                  partial: page.partial,
-                ),
-              ),
-            if (page.photos case final counts?)
-              for (final category in [
-                PhotoCategory.screenshots,
-                if (counts.receipts != null) PhotoCategory.receipts,
-              ])
-                SizedBox(
-                  width: width,
-                  child: _PhotoCard(
-                    category: category,
-                    inventory: inventory,
-                    page: page,
-                    counts: counts,
-                  ),
-                ),
-            SizedBox(
-              width: width,
-              child: DocumentsCard(enabled: !inventory.busy),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CategoryGrid([
+          if (summary != null)
+            CategoryCard(
+              CategoryStyle.duplicate,
+              'Duplikat',
+              [
+                '${summary.groups} grup · ${summary.files} file',
+                if (summary.files > 0)
+                  'Total ${formatStorageBytes(summary.bytes)}',
+                if (summary.failed + summary.skipped > 0)
+                  'Pemeriksaan sebagian',
+                if (page.partial) 'Akses terbatas',
+              ],
+              review: review,
+              onTap: inventory.busy
+                  ? null
+                  : () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _DuplicatePage(
+                          inventory: inventory,
+                          session: page.session,
+                          summary: summary,
+                          partial: page.partial,
+                        ),
+                      ),
+                    ),
             ),
-            SizedBox(width: width, child: files),
-            if (page.photos case final counts?)
-              SizedBox(
-                width: box.maxWidth,
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.textOnPastel,
-                        minimumSize: const Size(0, 48),
-                      ),
-                      onPressed: inventory.busy
-                          ? null
-                          : () => _openPhotos(
-                              context,
-                              inventory,
-                              page.session,
-                              source: PhotoSource.whatsapp,
-                            ),
-                      icon: const Icon(
-                        Icons.chat_bubble_rounded,
-                        color: AppColors.safe,
-                      ),
-                      label: Wrap(
-                        spacing: 6,
-                        children: [
-                          const Text('Foto WhatsApp'),
-                          Text('(${counts.whatsapp})'),
-                        ],
-                      ),
-                    ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: AppColors.textPrimary,
-                        minimumSize: const Size(0, 48),
-                      ),
-                      onPressed: inventory.busy
-                          ? null
-                          : () => _openPhotos(
-                              context,
-                              inventory,
-                              page.session,
-                              category: onTap == null
-                                  ? PhotoCategory.large
-                                  : PhotoCategory.all,
-                            ),
-                      icon: const Icon(Icons.filter_list_rounded),
-                      label: const Text('Filter foto'),
-                    ),
-                  ],
-                ),
+          if (similar != null)
+            _SimilarCard(
+              inventory: inventory,
+              session: page.session,
+              summary: similar,
+              partial: page.partial,
+              review: review,
+            ),
+          if (page.photos case final counts?)
+            for (final category in [
+              PhotoCategory.screenshots,
+              if (counts.receipts != null) PhotoCategory.receipts,
+            ])
+              _PhotoCard(
+                category: category,
+                inventory: inventory,
+                page: page,
+                counts: counts,
+                review: review,
               ),
-            if (summary == null)
-              const Text('Pindai ulang dari Beranda untuk memeriksa duplikat.'),
-            if (similar == null && page.images > 0 && onTap == null)
-              const Text(
-                'Pindai ulang dari Beranda untuk membandingkan foto mirip.',
-              ),
-          ],
-        );
-      },
+          InventorySummary(
+            page: page,
+            onTap: inventory.busy
+                ? null
+                : () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => _LargeFiles(inventory, page.session),
+                    ),
+                  ),
+          ),
+          DocumentsCard(enabled: !inventory.busy),
+        ]),
+        if (page.photos case final counts?) ...[
+          const SizedBox(height: 10),
+          Panel(
+            padding: 4,
+            gradient: const LinearGradient(
+              colors: [AppColors.safePill, AppColors.infoSurface],
+            ),
+            border: AppColors.mintBorder,
+            child: SettingsRow(
+              Icons.chat_bubble_rounded,
+              'Foto WhatsApp',
+              subtitle: '${counts.whatsapp} foto',
+              onTap: inventory.busy
+                  ? null
+                  : () => _openPhotos(
+                      context,
+                      inventory,
+                      page.session,
+                      source: PhotoSource.whatsapp,
+                    ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: inventory.busy
+                  ? null
+                  : () => _openPhotos(
+                      context,
+                      inventory,
+                      page.session,
+                      category: review
+                          ? PhotoCategory.large
+                          : PhotoCategory.all,
+                    ),
+              icon: const Icon(Icons.filter_list_rounded),
+              label: const Text('Filter foto'),
+            ),
+          ),
+        ],
+        if (summary == null)
+          const Text('Pindai ulang dari Beranda untuk memeriksa duplikat.'),
+        if (similar == null && page.images > 0 && review)
+          const Text(
+            'Pindai ulang dari Beranda untuk membandingkan foto mirip.',
+          ),
+      ],
     );
   }
 }
@@ -254,6 +170,7 @@ class _DuplicatePageState extends State<_DuplicatePage> {
     final summary = widget.summary;
     final theme = Theme.of(context).textTheme;
     return Scaffold(
+      bottomNavigationBar: _ReviewDock(widget.inventory, widget.session),
       appBar: AppBar(
         actions: [
           if (widget.inventory.page?.photos != null)
@@ -291,9 +208,12 @@ class _DuplicatePageState extends State<_DuplicatePage> {
                   key: ValueKey((group, offset)),
                   padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
                   children: [
-                    Text(
-                      'Setiap grup berisi file dengan ukuran dan SHA-256 yang sama saat dipindai. Android dapat menyamarkan metadata. Periksa sendiri salinannya karena hanya data yang terbaca yang dibandingkan.',
-                      style: theme.bodyMedium,
+                    const Panel(
+                      color: AppColors.infoSurface,
+                      padding: 12,
+                      child: Text(
+                        'Setiap grup berisi file dengan ukuran dan SHA-256 yang sama saat dipindai. Android dapat menyamarkan metadata. Periksa sendiri salinannya karena hanya data yang terbaca yang dibandingkan.',
+                      ),
                     ),
                     if (widget.partial)
                       const Text('Cakupan terbatas pada media yang diizinkan.'),

@@ -22,6 +22,7 @@ void main() {
     'sensitive': true,
   };
   var picked = false;
+  bool masked = false;
   String? failure;
   var cancel = false;
   var cancelledScan = false;
@@ -30,6 +31,7 @@ void main() {
   var backgroundActive = false;
   var scanState = 'complete';
   setUp(() {
+    masked = false;
     picked = false;
     cancel = false;
     cancelledScan = false;
@@ -132,6 +134,7 @@ void main() {
       return {
         'session': 's',
         'source': 'Contoh',
+        'mask': masked,
         'tree': true,
         'ready': !pending && !cancelledScan,
         'state': cancelledScan ? 'cancelled' : scanState,
@@ -182,6 +185,22 @@ void main() {
     expect(calls.single.method, 'page');
   }
 
+  testWidgets(
+    'masked SAF metadata stays hidden while TXT preview remains read only',
+    (t) async {
+      masked = true;
+      await open(t);
+      await tap(t, 'Pilih folder');
+      expect(find.text('Sumber disamarkan'), findsOneWidget);
+      expect(find.text('ujian.txt'), findsNothing);
+      expect(find.textContaining('Contoh'), findsNothing);
+      await tap(t, 'Dokumen disamarkan');
+      expect(find.text('Isi uji'), findsOneWidget);
+      expect(find.text('ujian.txt'), findsNothing);
+      expect(find.textContaining('Contoh'), findsNothing);
+      expect(find.text('Hapus'), findsNothing);
+    },
+  );
   testWidgets('release a local source in settings without media access', (
     t,
   ) async {

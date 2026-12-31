@@ -760,6 +760,7 @@ internal class MediaInventory(private val context: Context) {
         val rows = store.reviews.page(id,PAGE,offset)
         if (scope != MediaScope.read(context)) throw SecurityException()
         summary["selected"] = cleanup.count(id)
+        summary["mask"] = preferences.getBoolean("mask", false)
         summary["duplicates"] = store.duplicates.summary(id)
         summary["similar"] = store.similar.status(id)?.let {
             mapOf("pairs" to it.getValue("visualPairs"), "total" to it.getValue("visualTotal"),

@@ -51,96 +51,41 @@ class _PhotoCard extends StatelessWidget {
     required this.inventory,
     required this.page,
     required this.counts,
+    required this.review,
     required this.category,
   });
   final MediaInventory inventory;
   final InventoryPage page;
   final PhotoCounts counts;
+  final bool review;
   final PhotoCategory category;
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     final receipts = category == PhotoCategory.receipts
         ? counts.receipts
         : null;
-    return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
-      child: Ink(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              receipts == null
-                  ? const Color(0xFFEDE9FE)
-                  : const Color(0xFFFFEDD5),
-              AppColors.surface,
-            ],
-          ),
-        ),
-        child: InkWell(
-          onTap: inventory.busy
-              ? null
-              : () => _openPhotos(
-                  context,
-                  inventory,
-                  page.session,
-                  category: category,
-                ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        receipts == null
-                            ? Icons.screenshot_rounded
-                            : Icons.receipt_long_rounded,
-                        color: receipts == null
-                            ? const Color(0xFF7C3AED)
-                            : const Color(0xFFEA580C),
-                      ),
-                    ),
-                    const Spacer(),
-                    const Icon(Icons.chevron_right_rounded),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(category.label, style: text.titleMedium),
-                const SizedBox(height: 4),
-                if (receipts == null) ...[
-                  Text('${counts.screenshots} gambar', style: text.labelMedium),
-                  Text(
-                    'Perkiraan dari nama dan folder',
-                    style: text.labelMedium,
-                  ),
-                ] else ...[
-                  Text(
-                    '${receipts.likely} terindikasi · ${receipts.uncertain} meragukan',
-                    style: text.labelMedium,
-                  ),
-                  Text(
-                    '${receipts.failed} gagal dibaca · ${page.images - receipts.checked} belum diperiksa',
-                    style: text.labelMedium,
-                  ),
-                ],
-                if (page.partial) const Text('Akses terbatas'),
-              ],
+    return CategoryCard(
+      receipts == null ? CategoryStyle.screenshot : CategoryStyle.receipt,
+      category.label,
+      [
+        if (receipts == null) ...[
+          '${counts.screenshots} gambar',
+          'Perkiraan dari nama dan folder',
+        ] else ...[
+          '${receipts.likely} terindikasi · ${receipts.uncertain} meragukan',
+          '${receipts.failed} gagal dibaca · ${page.images - receipts.checked} belum diperiksa',
+        ],
+        if (page.partial) 'Akses terbatas',
+      ],
+      review: review,
+      onTap: inventory.busy
+          ? null
+          : () => _openPhotos(
+              context,
+              inventory,
+              page.session,
+              category: category,
             ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -170,6 +115,8 @@ class _PhotoFiltersState extends State<_PhotoFilters> {
   late Future<PhotoPage> result;
   int offset = 0;
   bool closed = false;
+  bool searching = false;
+  String query = '';
   late ReceiptCounts? previousCounts;
 
   @override
@@ -237,29 +184,38 @@ class _PhotoFiltersState extends State<_PhotoFilters> {
     });
   }
 
-  Future<void> _chooseRange() async {
-    final chosen = await showDialog<DateTimeRange>(
+  Future<void> _advanced() async {
+    final applied = await showModalBottomSheet<_FilterValues>(
       context: context,
-      builder: (_) => _PhotoRangeDialog(initial: range),
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (_) => _AdvancedFilters((source, date, range)),
     );
-    if (!mounted || closed || chosen == null) return;
-    range = chosen;
-    _load(period: PhotoDate.range);
+    if (!mounted || closed || applied == null) return;
+    range = applied.$3;
+    _load(origin: applied.$1, period: applied.$2);
   }
 
-  Widget _chip(String label, bool selected, VoidCallback onTap) => ChoiceChip(
-    selected: selected,
-    selectedColor: AppColors.heroMint,
-    backgroundColor: AppColors.surface,
-    label: Text(label, style: const TextStyle(color: AppColors.textOnPastel)),
-    onSelected: (_) => onTap(),
-  );
-
   Widget _filters() {
-    final theme = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (searching && !widget.inventory.masked)
+          TextField(
+            autofocus: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              hintText: 'Cari nama di halaman ini',
+              prefixIcon: Icon(Icons.search_rounded),
+            ),
+            onChanged: (text) =>
+                setState(() => query = text.toLowerCase().trim()),
+          ),
         DropdownButton<PhotoCategory>(
           isExpanded: true,
           value: category,
@@ -280,40 +236,31 @@ class _PhotoFiltersState extends State<_PhotoFilters> {
           ),
           const SizedBox(height: 12),
         ],
-        Text('Perkiraan sumber', style: theme.titleMedium),
         Wrap(
           spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            for (final item in PhotoSource.values)
-              _chip(item.label, source == item, () => _load(origin: item)),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text('Tanggal', style: theme.titleMedium),
-        Wrap(
-          spacing: 8,
-          children: [
-            _chip(
-              'Semua tanggal',
-              date == PhotoDate.all,
-              () => _load(period: PhotoDate.all),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Filter Lanjutan'),
+              onPressed: _advanced,
             ),
-            _chip('Rentang khusus', date == PhotoDate.range, _chooseRange),
-            _chip(
-              'Tanpa tanggal',
-              date == PhotoDate.unknown,
-              () => _load(period: PhotoDate.unknown),
-            ),
+            if (source != PhotoSource.all) StatusPill(source.label),
+            if (source != PhotoSource.all || date != PhotoDate.all)
+              TextButton(
+                onPressed: () {
+                  range = null;
+                  _load(origin: PhotoSource.all, period: PhotoDate.all);
+                },
+                child: const Text('Reset filter'),
+              ),
+            if (date == PhotoDate.range)
+              StatusPill(
+                '${_shortDate(range!.start)} – ${_shortDate(range!.end)}',
+              ),
+            if (date == PhotoDate.unknown) const StatusPill('Tanpa tanggal'),
           ],
-        ),
-        if (date == PhotoDate.range)
-          Text(
-            '${_shortDate(range!.start)} – ${_shortDate(range!.end)}',
-            style: theme.titleSmall,
-          ),
-        const SizedBox(height: 4),
-        const Text(
-          'Tanggal pengambilan dipakai jika tersedia. Jika kosong, tanggal perubahan dipakai.',
         ),
         if (widget.inventory.page?.partial == true)
           const Text('Hanya foto yang diizinkan Android.'),
@@ -385,10 +332,23 @@ class _PhotoFiltersState extends State<_PhotoFilters> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    bottomNavigationBar: _ReviewDock(widget.inventory, widget.session),
     appBar: AppBar(
+      actions: [
+        if (!closed && !widget.inventory.masked)
+          IconButton(
+            tooltip: searching ? 'Tutup pencarian' : 'Cari di halaman ini',
+            onPressed: () => setState(() {
+              searching = !searching;
+              query = '';
+            }),
+            icon: Icon(searching ? Icons.close : Icons.search_rounded),
+          ),
+      ],
       title: Text(
-        'Filter foto',
-        style: Theme.of(context).textTheme.headlineSmall,
+        category == PhotoCategory.all && source == PhotoSource.whatsapp
+            ? 'Foto WhatsApp'
+            : category.label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -410,6 +370,14 @@ class _PhotoFiltersState extends State<_PhotoFilters> {
                         snapshot.connectionState == ConnectionState.done
                         ? snapshot.data
                         : null;
+                    final matches = data?.rows.where(
+                      (photo) =>
+                          widget.inventory.masked ||
+                          query.isEmpty ||
+                          (photo.entry.name ?? '').toLowerCase().contains(
+                            query,
+                          ),
+                    );
                     return ListView(
                       key: ValueKey((category, source, date, range, offset)),
                       padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
@@ -433,7 +401,11 @@ class _PhotoFiltersState extends State<_PhotoFilters> {
                           if (category == PhotoCategory.large)
                             const Text('Foto diurutkan dari ukuran terbesar.'),
                           _pages(data),
-                          for (final photo in data.rows) _row(photo),
+                          if (matches!.isEmpty)
+                            const Text(
+                              'Tidak ada nama yang cocok di halaman ini.',
+                            ),
+                          for (final photo in matches) _row(photo),
                           if (data.count > data.limit) _pages(data),
                         ],
                       ],
@@ -446,14 +418,19 @@ class _PhotoFiltersState extends State<_PhotoFilters> {
   );
 }
 
-class _PhotoRangeDialog extends StatefulWidget {
-  const _PhotoRangeDialog({this.initial});
-  final DateTimeRange? initial;
+typedef _FilterValues = (PhotoSource, PhotoDate, DateTimeRange?);
+
+class _AdvancedFilters extends StatefulWidget {
+  const _AdvancedFilters(this.initial);
+  final _FilterValues initial;
   @override
-  State<_PhotoRangeDialog> createState() => _PhotoRangeDialogState();
+  State<_AdvancedFilters> createState() => _AdvancedFiltersState();
 }
 
-class _PhotoRangeDialogState extends State<_PhotoRangeDialog> {
+class _AdvancedFiltersState extends State<_AdvancedFilters> {
+  late PhotoSource source = widget.initial.$1;
+  late PhotoDate date = widget.initial.$2;
+  late DateTimeRange? range = widget.initial.$3;
   final form = GlobalKey<FormState>();
   DateTime? first, last;
   DateTime? _parse(String? input) {
@@ -496,35 +473,109 @@ class _PhotoRangeDialogState extends State<_PhotoRangeDialog> {
   );
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('Rentang khusus'),
-    content: Form(
-      key: form,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'Gunakan format hari/bulan/tahun, misalnya 01/03/2025. Kedua tanggal termasuk dalam hasil.',
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).textTheme;
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          0,
+          20,
+          16 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Form(
+          key: form,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Filter Lanjutan', style: theme.titleMedium),
+                  ),
+                  IconButton(
+                    tooltip: 'Tutup filter',
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              Text('Perkiraan sumber', style: theme.titleSmall),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final value in PhotoSource.values)
+                    ChoiceChip(
+                      label: Text(value.label),
+                      selected: source == value,
+                      onSelected: (_) => setState(() => source = value),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text('Tanggal', style: theme.titleSmall),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final value in PhotoDate.values)
+                    ChoiceChip(
+                      label: Text(switch (value) {
+                        PhotoDate.all => 'Semua tanggal',
+                        PhotoDate.range => 'Rentang khusus',
+                        PhotoDate.unknown => 'Tanpa tanggal',
+                      }),
+                      selected: date == value,
+                      onSelected: (_) => setState(() => date = value),
+                    ),
+                ],
+              ),
+              if (date == PhotoDate.range) ...[
+                _field('Tanggal awal', range?.start, true),
+                _field('Tanggal akhir', range?.end, false),
+                const SizedBox(height: 8),
+                const Text(
+                  'Gunakan format DD/MM/YYYY. Kedua tanggal termasuk dalam hasil.',
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                'Tanggal pengambilan dipakai jika tersedia. Jika kosong, tanggal perubahan dipakai.',
+                style: theme.labelMedium,
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => setState(() {
+                      source = PhotoSource.all;
+                      date = PhotoDate.all;
+                      range = null;
+                    }),
+                    child: const Text('Reset'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      if (!form.currentState!.validate()) return;
+                      Navigator.pop<_FilterValues>(context, (
+                        source,
+                        date,
+                        date == PhotoDate.range
+                            ? DateTimeRange(start: first!, end: last!)
+                            : null,
+                      ));
+                    },
+                    child: const Text('Terapkan'),
+                  ),
+                ],
+              ),
+            ],
           ),
-          _field('Tanggal awal', widget.initial?.start, true),
-          _field('Tanggal akhir', widget.initial?.end, false),
-        ],
+        ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Batal'),
-      ),
-      FilledButton(
-        style: FilledButton.styleFrom(backgroundColor: AppColors.textOnPastel),
-        onPressed: () {
-          if (form.currentState!.validate())
-            Navigator.pop(context, DateTimeRange(start: first!, end: last!));
-        },
-        child: const Text('Terapkan'),
-      ),
-    ],
-  );
+    );
+  }
 }

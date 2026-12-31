@@ -388,6 +388,8 @@ void main() {
       expect(find.text('Buka Pemindaian'), findsOneWidget);
       await tap(tester, 'Buka Pemindaian');
       expect(find.text('Total belum diketahui'), findsOneWidget);
+      expect(find.text('Memindai'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'\d+%$')), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.textContaining('pribadi.jpg'), findsNothing);
       expect(find.text('Nama file disamarkan'), findsOneWidget);
@@ -416,6 +418,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Memeriksa foto mirip'), findsOneWidget);
       expect(find.text('2 dari 4 gambar diperiksa'), findsOneWidget);
+      expect(find.text('50%'), findsOneWidget);
       expect(find.text('1 dilewati'), findsOneWidget);
       expect(
         tester
@@ -526,27 +529,29 @@ void main() {
     },
   );
 
-  testWidgets('notification launch restores the media checkpoint on results', (
-    tester,
-  ) async {
-    saved = checkpoint(3);
-    await open(tester, (call) async => page());
-    final codec = const StandardMethodCodec();
-    final response = await messenger.handlePlatformMessage(
-      app.name,
-      codec.encodeMethodCall(
-        const MethodCall('openScanFromNotification', {
-          'source': 'media',
-          'session': 's1',
-        }),
-      ),
-      null,
-    );
-    expect(codec.decodeEnvelope(response!), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.text('Hasil pindai'), findsOneWidget);
-    expect(find.text('Lanjutkan pemindaian'), findsOneWidget);
-  });
+  testWidgets(
+    'notification launch restores the media checkpoint on the scan screen',
+    (tester) async {
+      saved = checkpoint(3);
+      await open(tester, (call) async => page());
+      final codec = const StandardMethodCodec();
+      final response = await messenger.handlePlatformMessage(
+        app.name,
+        codec.encodeMethodCall(
+          const MethodCall('openScanFromNotification', {
+            'source': 'media',
+            'session': 's1',
+          }),
+        ),
+        null,
+      );
+      expect(codec.decodeEnvelope(response!), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('Pemindaian'), findsOneWidget);
+      expect(find.text('Pemindaian dijeda'), findsOneWidget);
+      expect(find.text('Lanjutkan pemindaian'), findsOneWidget);
+    },
+  );
 
   testWidgets('cancel during a batch never requests another batch', (
     tester,

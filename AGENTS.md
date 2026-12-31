@@ -2,7 +2,9 @@
 
 Dokumen ini menjadi panduan proyek untuk sesi dan agent yang mengerjakan aplikasi Lega (workspace lama bernama MyCleaningMemories). Semua skill dari luar proyek adalah rujukan yang dipakai secara selektif. Skill tidak memberi izin untuk memasang tool, mengakses jaringan, menghapus data, atau memperluas tugas.
 
-**Status proyek · 31 Desember 2026** — Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 selesai secara otomatis. T03–T19 tetap terbuka untuk uji penerimaan perangkat. Rilis GitHub sebelumnya adalah `v1.0.0`. Lihat [T25](tasks/todo.md) dan [daftar uji perangkat](tasks/uji-android-11-v1.1.md).
+**Lega 2.0.0+3 · uji lokal** — Acuan visual tunggal ada di `preview-v2-html/`. [Catatan v2.0.0](release-notes-v2.0.0.md) memuat hasil build offline dan pengukuran release di RMX2101. Sertifikat masih Android Debug. Pengguna menyetujui commit, push dan [GitHub Release v2.0.0](https://github.com/ackmad/Lega/releases/tag/v2.0.0) untuk pengujian.
+
+**Rilis v1.1 · 31 Desember 2026** — Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 selesai secara otomatis. T03–T19 tetap terbuka untuk uji penerimaan perangkat. Rilis GitHub sebelumnya adalah `v1.0.0`. Lihat [T25](tasks/todo.md) dan [daftar uji perangkat](tasks/uji-android-11-v1.1.md).
 
 ## Ringkasan proyek
 
@@ -13,7 +15,7 @@ Lega membantu pengguna Android meninjau media dan dokumen lokal dengan aman. Tuj
 - **Pemindaian** — data nyata saja. Media bersama berasal dari MediaStore. Dokumen dibaca hanya dari penyedia SAF yang dapat dipastikan lokal. Mulai v1.1, layanan lokal `dataSync` memproses satu sesi dengan notifikasi aktif. Tanpa notifikasi, pemindaian hanya berjalan selama aplikasi terbuka. Pulihkan checkpoint SQLite yang valid saat pengguna melanjutkan. Jangan sertakan nama, jalur atau teks OCR pada notifikasi.
 - **Izin awal** — onboarding pertama menjelaskan pemrosesan lokal lalu menampilkan tombol **Berikan Akses & Mulai**, yang memicu dialog izin media Android. API 30–32 memakai `READ_EXTERNAL_STORAGE`; API 33+ memakai izin foto/video dan dukungan akses terpilih pada versi yang relevan. Onboarding hanya selesai setelah akses penuh atau parsial diberikan. Penolakan menahan pengguna di onboarding dengan alasan, **Coba Berikan Izin Lagi**, dan **Buka Pengaturan Aplikasi**. Jika Android tak lagi menampilkan dialog izin, coba ulang mengarahkan ke Pengaturan. Pemindaian media terkunci tanpa akses nyata. Akses dokumen tetap terpisah lewat **Pilih Folder Dokumen Lokal** dan pemilih SAF sistem.
 - **Analisis** — SHA-256 untuk salinan identik, hash visual untuk kandidat foto mirip, dan OCR lokal bundled untuk petunjuk. OCR bukan bukti bahwa suatu gambar aman atau tidak aman. Tidak ada seleksi otomatis.
-- **Visual** — [`desain.md`](desain.md) adalah acuan token UI. Semua layar Flutter mulai T02 mengikuti warna, radius kartu, gaya ikon, tipografi, navigasi, responsivitas, dan batas performa di sana. Aksesibilitas dan keterbacaan tetap wajib.
+- **Visual** — Gunakan `preview-v2-html/styles/theme.css`, `styles/components.css`, `index.html`, `scripts/app.js` dan delapan PNG dari folder aset preview. [desain.md](desain.md) mencatat transisi dari V1. Jangan menyalin data simulasi. Hormati ukuran teks, area aman, `disableAnimations` dan penyamaran metadata.
 
 ## Larangan dan batas keras
 

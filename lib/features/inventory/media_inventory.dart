@@ -345,12 +345,14 @@ enum ScanAction { pause, cancel }
 
 class MediaInventory extends ChangeNotifier {
   MediaInventory({
+    this.onHome,
     AndroidAppService appService = const AndroidAppService(),
     Duration backgroundPollInterval = const Duration(milliseconds: 700),
   }) : _appService = appService,
        _backgroundPollInterval = backgroundPollInterval;
 
   static const _channel = MethodChannel('com.mycleaningmemories/inventory');
+  final VoidCallback? onHome;
   final AndroidAppService _appService;
   final Duration _backgroundPollInterval;
   MediaAccess _access = MediaAccess.unknown;
@@ -366,6 +368,9 @@ class MediaInventory extends ChangeNotifier {
       _receipts[(entry.volume, entry.id)] ?? entry.receipt;
 
   InventoryPage? page;
+  bool _masked = false;
+  bool get masked => _masked;
+  bool savingMask = false;
   int selected = 0;
   TrashReport? report;
   bool submitting = false;
@@ -466,15 +471,21 @@ class MediaInventory extends ChangeNotifier {
   }
 
   Future<void> setProtectionMask(String session, bool mask) async {
-    if (!allowed ||
-        busy ||
-        page?.session != session ||
-        await _channel.invokeMethod<bool>('setProtectionMask', {
-              'session': session,
-              'mask': mask,
-            }) !=
-            true) {
+    if (!allowed || busy || savingMask || page?.session != session)
       throw const FormatException();
+    savingMask = true;
+    notifyListeners();
+    try {
+      if (await _channel.invokeMethod<bool>('setProtectionMask', {
+            'session': session,
+            'mask': mask,
+          }) !=
+          true)
+        throw const FormatException();
+      _masked = mask;
+    } finally {
+      savingMask = false;
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -703,6 +714,7 @@ class MediaInventory extends ChangeNotifier {
     }
     if (next?.session != page?.session) _clearReview();
     selected = data?['selected'] as int? ?? 0;
+    if (!savingMask && data?['mask'] is bool) _masked = data!['mask'] as bool;
     page = next;
     if (page == null && report != null && notice == null) {
       notice = 'Pindai ulang untuk melihat isi penyimpanan terbaru.';

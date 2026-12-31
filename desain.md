@@ -1,6 +1,10 @@
 # Lega — panduan desain
 
-**Status** — draf visual yang sudah diterapkan sebagai baseline pada UI Flutter V1. Token kontras teks aksi dan teks sekunder mengikuti `lib/core/app_theme.dart`; tes tema otomatis lulus. Validasi visual dan aksesibilitas pada HP Android 11 masih tertunda.
+**Status T26** — Untuk UI Flutter v2.0, gunakan [preview-v2-html/](preview-v2-html/) sebagai satu-satunya referensi visual. Token dan komponen berasal dari [theme.css](preview-v2-html/styles/theme.css) dan [components.css](preview-v2-html/styles/components.css). Alur layar mengikuti [index.html](preview-v2-html/index.html) dan [app.js](preview-v2-html/scripts/app.js). Delapan layer PNG disalin ke `assets/`. Pada perangkat dengan pengurangan gerak, ilustrasi tampil statis. Validasi visual di HP Android 11 masih tertunda.
+
+## Arsip V1
+
+Bagian berikut merekam panduan sebelum migrasi T26.
 
 ## Arah visual
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_cleaning_memories/core/app_theme.dart';
+import 'package:my_cleaning_memories/core/pastel.dart';
 
 double contrast(Color first, Color second) {
   final luminances = [first.computeLuminance(), second.computeLuminance()]
@@ -9,14 +10,58 @@ double contrast(Color first, Color second) {
 }
 
 void main() {
+  testWidgets(
+    'welcome and scan art use four bundled layers each with reduced motion',
+    (tester) async {
+      for (final scanning in [false, true]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: Scaffold(
+                body: scanning
+                    ? const ScanVisual(value: null, paused: false)
+                    : const LayerArt(),
+              ),
+            ),
+          ),
+        );
+        final art = find.byType(LayerArt);
+        final layers = tester.widgetList<Image>(
+          find.descendant(of: art, matching: find.byType(Image)),
+        );
+        final folder = scanning ? '02_Pemindaian' : '01_Selamat_Datang';
+        expect(
+          layers.map(
+            (image) =>
+                ((image.image as ResizeImage).imageProvider as AssetImage)
+                    .assetName,
+          ),
+          orderedEquals([
+            for (final name in scanning ? LayerArt.scan : LayerArt.welcome)
+              'assets/$folder/layer_$name.png',
+          ]),
+        );
+        for (final animation
+            in tester.widgetList<TweenAnimationBuilder<double>>(
+              find.byType(TweenAnimationBuilder<double>),
+            )) {
+          expect(animation.duration, Duration.zero);
+        }
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
   test('small text and default actions meet AA on project surfaces', () {
     final theme = buildAppTheme();
     const surfaces = [
       AppColors.surface,
       AppColors.background,
-      Color(0xFFCFFAFE),
-      Color(0xFFD1FAE5),
-      Color(0xFFEDE9FE),
+      Color(0xFFE0F7FF),
+      Color(0xFFDCFCE7),
+      Color(0xFFEFEAFF),
       Color(0xFFFFEDD5),
       Color(0xFFE0F2FE),
       Color(0xFFFCE7F3),

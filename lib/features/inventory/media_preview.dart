@@ -165,7 +165,7 @@ class _MediaPreviewState extends State<_MediaPreview> {
     return primary
         ? FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: AppColors.textOnPastel,
+              backgroundColor: AppColors.infoText,
               minimumSize: const Size(0, 48),
             ),
             onPressed: onTap,
@@ -173,7 +173,12 @@ class _MediaPreviewState extends State<_MediaPreview> {
           )
         : OutlinedButton(
             style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textOnPastel,
+              backgroundColor: action == 'save'
+                  ? AppColors.safePill
+                  : AppColors.surface,
+              foregroundColor: action == 'save'
+                  ? const Color(0xff047857)
+                  : AppColors.textOnPastel,
               minimumSize: const Size(0, 48),
             ),
             onPressed: onTap,
@@ -190,12 +195,51 @@ class _MediaPreviewState extends State<_MediaPreview> {
     final block = decision == 'ambiguous'
         ? 'ambiguous'
         : data?['block'] as String?;
+    final masked = widget.inventory.masked;
     final peer = data?['peer'];
     final receipt = widget.inventory.receiptFor(entry);
     final volume = entry.volume == 'external_primary'
         ? 'Internal'
         : entry.volume;
+    final dock =
+        !closed &&
+        data != null &&
+        decision != 'ambiguous' &&
+        MediaQuery.sizeOf(context).height > 470 &&
+        MediaQuery.textScalerOf(context).scale(14) < 20;
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      alignment: WrapAlignment.center,
+      children: [
+        if (decision == 'save')
+          _action('Buka perlindungan', 'clear')
+        else if (decision != 'ambiguous') ...[
+          _action('Simpan', 'save'),
+          if (decision != 'skip') _action('Lewati', 'skip'),
+          if (decision == 'select')
+            _action('Batalkan pilihan', 'clear', primary: true)
+          else if (decision == 'skip')
+            _action('Batalkan lewati', 'clear', primary: true)
+          else if (block == null)
+            _action('Pilih', 'select', primary: true),
+        ],
+      ],
+    );
     return Scaffold(
+      bottomNavigationBar: dock
+          ? Material(
+              color: AppColors.surface,
+              child: SafeArea(
+                top: false,
+                minimum: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: actions,
+              ),
+            )
+          : null,
       appBar: AppBar(
         title: const Text(
           'Pratinjau',
@@ -222,55 +266,91 @@ class _MediaPreviewState extends State<_MediaPreview> {
                   else ...[
                     _picture(data['preview']),
                     const SizedBox(height: 16),
-                    Text(entry.name ?? 'Tanpa nama', style: theme.titleMedium),
-                    const SizedBox(height: 6),
-                    Text(
-                      '$volume · ${entry.folder ?? "Folder tidak diketahui"}',
+                    Panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (masked)
+                            const StatusPill(
+                              'Media disamarkan',
+                              icon: Icons.visibility_off_rounded,
+                            )
+                          else ...[
+                            Text(
+                              entry.name ?? 'Tanpa nama',
+                              style: theme.titleMedium,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '$volume · ${entry.folder ?? "Folder tidak diketahui"}',
+                            ),
+                          ],
+                          const SizedBox(height: 6),
+                          Text(
+                            entry.size == null
+                                ? 'Ukuran tidak diketahui'
+                                : formatStorageBytes(entry.size!),
+                          ),
+                          if (_date(data['taken']) case final taken?)
+                            Text('Diambil $taken'),
+                          if (_date(data['modified'], seconds: true)
+                              case final modified?)
+                            Text('Diubah $modified'),
+                        ],
+                      ),
                     ),
-                    Text(
-                      entry.size == null
-                          ? 'Ukuran tidak diketahui'
-                          : formatStorageBytes(entry.size!),
-                    ),
-                    if (_date(data['taken']) case final taken?)
-                      Text('Diambil $taken'),
-                    if (_date(data['modified'], seconds: true)
-                        case final modified?)
-                      Text('Diubah $modified'),
                     if (!entry.video) ...[
                       const SizedBox(height: 16),
-                      Text(receipt.title, style: theme.titleMedium),
-                      if (receipt.flagged) Text(receipt.protection),
-                      if (data['latestReading'] != null &&
-                          data['latestReading'] != receipt.state)
-                        Text(
-                          data['latestReading'] == 'failed'
-                              ? 'Pemeriksaan ulang gagal. Perlindungan sebelumnya tetap berlaku.'
-                              : 'Hasil terbaru berbeda. Perlindungan tetap berlaku sampai Anda membukanya.',
-                        ),
-                      if (receipt.flagged && receipt.reasons != 0)
-                        Text(receipt.explanation),
-                      const Text(
-                        'Pemeriksaan di HP bisa melewatkan bukti transfer. Periksa juga isi gambar.',
-                      ),
-                      if (decision != 'ambiguous')
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 6,
+                      Panel(
+                        color: receipt.flagged
+                            ? AppColors.cautionSurface
+                            : AppColors.surface,
+                        border: receipt.flagged
+                            ? AppColors.peachBorder
+                            : AppColors.border,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _action(
-                              receipt.state == null
-                                  ? 'Periksa teks'
-                                  : 'Periksa ulang teks',
-                              'checkReceipt',
+                            StatusPill(
+                              receipt.title,
+                              caution:
+                                  receipt.flagged || receipt.state == 'failed',
+                              icon: Icons.receipt_long_outlined,
                             ),
-                            if (receipt.locked)
-                              _action(
-                                'Buka perlindungan bukti',
-                                'unlockReceipt',
+                            if (receipt.flagged) Text(receipt.protection),
+                            if (data['latestReading'] != null &&
+                                data['latestReading'] != receipt.state)
+                              Text(
+                                data['latestReading'] == 'failed'
+                                    ? 'Pemeriksaan ulang gagal. Perlindungan sebelumnya tetap berlaku.'
+                                    : 'Hasil terbaru berbeda. Perlindungan tetap berlaku sampai Anda membukanya.',
+                              ),
+                            if (receipt.flagged && receipt.reasons != 0)
+                              Text(receipt.explanation),
+                            const Text(
+                              'Pemeriksaan di HP bisa melewatkan bukti transfer. Periksa juga isi gambar.',
+                            ),
+                            if (decision != 'ambiguous')
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 6,
+                                children: [
+                                  _action(
+                                    receipt.state == null
+                                        ? 'Periksa teks'
+                                        : 'Periksa ulang teks',
+                                    'checkReceipt',
+                                  ),
+                                  if (receipt.locked)
+                                    _action(
+                                      'Buka perlindungan bukti',
+                                      'unlockReceipt',
+                                    ),
+                                ],
                               ),
                           ],
                         ),
+                      ),
                     ],
                     if (peer is Map)
                       ExpansionTile(
@@ -280,10 +360,14 @@ class _MediaPreviewState extends State<_MediaPreview> {
                         ),
                         children: [
                           _picture(peer['preview'], small: true),
-                          Text(peer['name'] as String? ?? 'Tanpa nama'),
-                          Text(
-                            "${peer['volume'] == 'external_primary' ? 'Internal' : peer['volume']} · ${peer['folder'] ?? 'Folder tidak diketahui'}",
-                          ),
+                          if (masked)
+                            const Text('Salinan disamarkan')
+                          else ...[
+                            Text(peer['name'] as String? ?? 'Tanpa nama'),
+                            Text(
+                              "${peer['volume'] == 'external_primary' ? 'Internal' : peer['volume']} · ${peer['folder'] ?? 'Folder tidak diketahui'}",
+                            ),
+                          ],
                         ],
                       ),
                     const SizedBox(height: 16),
@@ -326,25 +410,7 @@ class _MediaPreviewState extends State<_MediaPreview> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        if (decision == 'save')
-                          _action('Buka perlindungan', 'clear')
-                        else if (decision != 'ambiguous') ...[
-                          if (decision == 'select')
-                            _action('Batalkan pilihan', 'clear', primary: true)
-                          else if (decision == 'skip')
-                            _action('Batalkan lewati', 'clear', primary: true)
-                          else if (block == null)
-                            _action('Pilih', 'select', primary: true),
-                          _action('Simpan', 'save'),
-                          if (decision != 'skip') _action('Lewati', 'skip'),
-                        ],
-                      ],
-                    ),
+                    if (!dock) ...[const SizedBox(height: 14), actions],
                   ],
                 ],
               ),

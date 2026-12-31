@@ -1,8 +1,10 @@
 # Lega — checklist implementasi
 
-**Status per 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 bertanda `[x]`. T03–T19 tetap `[ ]` sampai uji penerimaan di perangkat.
+**Lega 2.0.0+3** · Build release lokal, audit APK dan pengukuran RMX2101 selesai. Lihat §8 dan [catatan rilis](../release-notes-v2.0.0.md).
 
-Catatan T01–T24 merekam kondisi saat masing-masing tugas ditutup. Gunakan T25 untuk hasil terbaru dan [daftar uji Android 11](uji-android-11-v1.1.md) untuk penerimaan perangkat.
+**Rilis v1.1 per 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 bertanda `[x]`. T03–T19 tetap `[ ]` sampai uji penerimaan di perangkat.
+
+Catatan T01–T24 merekam kondisi saat masing-masing tugas ditutup. Gunakan T25 untuk hasil rilis v1.1 dan [daftar uji Android 11](uji-android-11-v1.1.md) untuk penerimaan perangkat.
 
 **Aturan eksekusi** · Satu tugas per giliran. Setelah mencatat hasil, berhenti. Jika pengguna mengetik “selanjutnya”, kerjakan tugas berikutnya sesuai urutan tanpa konfirmasi. Implementasi selesai setelah `dart format`, `flutter analyze`, `flutter test`, dan build debug lulus. Bila perlu uji perangkat, biarkan `[ ]` dengan catatan “menunggu uji Android 11 asli”. Tunda semua uji HP hingga akhir proyek. Jangan unduh emulator atau menahan tugas berikutnya hanya karena HP belum tersambung.
 
@@ -268,3 +270,23 @@ Pekerjaan ini memperluas V1 tanpa redesign. Rencana, keputusan platform, urutan 
   **Uji.** `dart format --output=none --set-exit-if-changed lib test` lulus (27 file), `flutter analyze --no-pub` tanpa temuan, `flutter test --no-pub -r expanded` lulus 83/83. Semua 11 program JVM `test/native/*Check.java` dan 9 skrip `test/native/*_check.py` lulus, termasuk perubahan sumber MediaStore, interupsi jeda/batal, rollback direktori SAF serta penyamaran notifikasi. `python3 test/native/scan_benchmark.py` lulus di komputer dengan 50.000 baris sintetis, jeda setelah 25.000, 1.250 halaman dan indeks 37.724.160 byte setelah pindai ulang.
   **Artefak.** Gradle 9.3.1 `--offline :app:assembleDebug :app:assembleRelease` dan `python3 test/privacy_check.py` lulus untuk kedua manifest gabungan dan APK final. Debug 172,3 MiB (180.646.432 byte), rilis 77,6 MiB (81.420.101 byte). APK memuat versi 1.1.0 kode 2, minSdk 30, targetSdk 36, layanan privat dataSync, OCR lokal dan aturan pengecualian backup. Tidak ada izin INTERNET atau MANAGE_EXTERNAL_STORAGE. Tanda tangan kedua APK valid dengan sertifikat Android Debug.
   **Batas.** Masih menunggu uji Android 11 asli, termasuk layar mati, interupsi OS, konsumsi baterai, performa koleksi nyata, MediaStore, SAF dan OCR. Dialog notifikasi Android 13+ memerlukan perangkat yang sesuai. Peringatan tentang `proguard-rules.pro` yang belum tersedia sudah teratasi. Peringatan cast Kotlin di LocalDocuments, fitur Gradle usang dan akses native alat apksigner di JDK host masih ada. Pada akhir verifikasi T25, penandatanganan produksi dan publikasi v1.1 masih tertunda.
+
+## 8. UI Flutter v2.0
+
+- [x] **T26 · Migrasi visual berdasarkan preview-v2-html**
+  **Perubahan.** Mengikuti §9 di plan.md. `lib/core/app_theme.dart` dan `lib/core/pastel.dart` menyatukan tema, kartu, label, tombol, banner dan ilustrasi. `pubspec.yaml` mendaftarkan delapan PNG lokal. Perubahan di `lib/features/` meliputi Perkenalan, Beranda, Pemindaian, Hasil, detail kategori dan Filter Lanjutan, Pratinjau, Tinjau Pilihan, Hasil Pembersihan, Pengaturan, Daftar Perlindungan dan SAF. Persentase hanya muncul untuk tahap dengan total yang diketahui. Pencarian nama foto dibatasi ke halaman aktif dan dinonaktifkan saat penyamaran aktif.
+
+  **Privasi.** `MediaInventory.kt` dan `LocalDocuments.kt` meneruskan preferensi penyamaran yang ada ke UI daftar dan pratinjau. Isi gambar dan TXT tetap terlihat saat pengguna membuka pratinjau. Tidak ada perubahan pada layanan, notifikasi, manifest, skema SQLite, validasi pemilihan atau tindakan sampah.
+
+  **Uji.** `dart format --output=none --set-exit-if-changed lib test` lulus (28 file). `flutter analyze --no-pub` tanpa temuan. `flutter test --no-pub -r expanded` lulus 87/87, termasuk filter, teks besar, pengurangan gerak, penyamaran, jeda dan pemulihan. Semua 11 program JVM dan 9 skrip `test/native/*_check.py` lulus. Pemeriksaan render widget pada ukuran 390 × 844 mencakup Perkenalan, Beranda, Hasil, Pengaturan dan ilustrasi pemindaian.
+
+  **Build.** Gradle `--offline :app:assembleDebug` lulus. `build/app/outputs/apk/debug/app-debug.apk` berukuran 196.558.304 byte (187,5 MiB). Delapan PNG di APK identik dengan sumber. `python3 test/privacy_check.py` lulus untuk debug terbaru dan artefak rilis lama v1.1. Keduanya tanpa INTERNET dan MANAGE_EXTERNAL_STORAGE. Versi tetap `1.1.0+2`. Belum ada rilis UI v2.0.
+
+  **Batas.** Masih menunggu uji Android 11 asli untuk kelancaran gulir, penggunaan memori, teks besar, izin, pemindaian saat layar mati, notifikasi dan pemulihan checkpoint. Uji tindakan hanya dengan salinan aman. Peringatan cast Kotlin di LocalDocuments, fitur Gradle usang dan akses native apksigner di JDK host masih ada.
+
+- [x] **T27 · Build dan uji performa lokal 2.0.0+3**
+  Versi dinaikkan di `pubspec.yaml`. [Catatan rilis](../release-notes-v2.0.0.md) memuat ukuran, SHA-256 dan hasil uji. Setelah menyelaraskan Flutter 3.35.5 dengan dependensi terkunci secara offline, Gradle `--offline :app:assembleRelease :app:assembleDebug` dan `python3 test/privacy_check.py` lulus. Format bersih, `flutter analyze --no-pub` tanpa temuan, `flutter test --no-pub -r expanded` lulus 87/87.
+
+  RMX2101 Android 11 menerima pembaruan release melalui `adb install -r`. SHA-256 cocok dan izin media tetap aktif. Median tiga peluncuran dingin turun dari 7.919 ms pada debug menjadi 759 ms pada release. `gfxinfo` tidak merekam frame navigasi. Persentil ke-95 interval SurfaceFlinger selama sembilan perpindahan tab adalah 16,85 ms pada release.
+
+  Uji pemindaian latar belakang, notifikasi, layar mati, jeda, lanjut dan batal sebelumnya memakai debug di RMX2101. Uji release kali ini terbatas pada instalasi, peluncuran dan navigasi. Tidak ada tindakan terhadap media. Sertifikat masih Android Debug. Pengguna menyetujui commit, push dan [GitHub Release v2.0.0](https://github.com/ackmad/Lega/releases/tag/v2.0.0) untuk pengujian.

@@ -6,70 +6,29 @@ class _SimilarCard extends StatelessWidget {
     required this.session,
     required this.summary,
     required this.partial,
+    required this.review,
   });
   final MediaInventory inventory;
   final String session;
   final SimilarSummary summary;
-  final bool partial;
+  final bool partial, review;
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
-      child: Ink(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFD1FAE5), AppColors.surface],
-          ),
-        ),
-        child: InkWell(
-          onTap: inventory.busy
-              ? null
-              : () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => _SimilarPage(card: this),
-                  ),
-                ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(
-                        Icons.compare_rounded,
-                        color: AppColors.safe,
-                      ),
-                    ),
-                    const Spacer(),
-                    const Icon(Icons.chevron_right_rounded),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text('Foto mirip', style: text.titleMedium),
-                const SizedBox(height: 4),
-                Text('${summary.pairs} pasangan', style: text.labelMedium),
-                Text('Bandingkan foto', style: text.labelMedium),
-                if (summary.failed + summary.skipped > 0)
-                  const Text('Pemeriksaan sebagian'),
-                if (partial) const Text('Akses terbatas'),
-              ],
+    return CategoryCard(
+      CategoryStyle.similar,
+      'Foto mirip',
+      [
+        '${summary.pairs} pasangan',
+        'Bandingkan foto',
+        if (summary.failed + summary.skipped > 0) 'Pemeriksaan sebagian',
+        if (partial) 'Akses terbatas',
+      ],
+      review: review,
+      onTap: inventory.busy
+          ? null
+          : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => _SimilarPage(card: this)),
             ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -184,6 +143,7 @@ class _SimilarPageState extends State<_SimilarPage> {
     final summary = widget.card.summary;
     final current = pair;
     return Scaffold(
+      bottomNavigationBar: _ReviewDock(inventory, widget.card.session),
       appBar: AppBar(
         actions: [
           if (!closed && inventory.page?.photos != null)
@@ -223,9 +183,14 @@ class _SimilarPageState extends State<_SimilarPage> {
                         'Tidak ada pasangan pada gambar yang berhasil dibandingkan.',
                       )
                     else ...[
-                      Text(
-                        'Pasangan ${index + 1} dari ${summary.pairs}',
-                        style: theme.titleMedium,
+                      Panel(
+                        color: AppColors.safeSurface,
+                        border: AppColors.mintBorder,
+                        padding: 12,
+                        child: Text(
+                          'Pasangan ${index + 1} dari ${summary.pairs}',
+                          style: theme.titleMedium,
+                        ),
                       ),
                       if (summary.pairs > 1)
                         Wrap(

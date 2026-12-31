@@ -435,7 +435,8 @@ internal class LocalDocuments(private val context: Context) {
             (args+offset.toString()).toTypedArray()).use {
             while (it.moveToNext()) rows.add(it.saved().response(it.number("key")!!))
         }
-        return state + mapOf("offset" to offset,"count" to count,"rows" to rows)
+        return state + mapOf("offset" to offset,"count" to count,"rows" to rows,
+            "mask" to scanItem.masked)
     }
 
     private fun preview(db: SQLiteDatabase, source: Source, key: Long): Map<String,Any?> {

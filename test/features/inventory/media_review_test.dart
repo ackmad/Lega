@@ -127,6 +127,7 @@ void main() {
           return savedReport;
         case 'readPage':
           return {
+            'mask': masked,
             'session': 's1',
             'finished': 1798614000000,
             'partial': false,
@@ -307,6 +308,30 @@ void main() {
     expect(calls, ['reset']);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'mask setting hides identities in large files, preview and selection review',
+    (tester) async {
+      await launch(tester);
+      await tap(tester, 'Pengaturan');
+      await tap(tester, 'Samarkan nama dan folder');
+      expect(masked, isTrue);
+      await tap(tester, 'Beranda');
+      await tap(tester, 'File besar');
+      expect(find.textContaining('test-'), findsNothing);
+      await tap(tester, 'Media 1');
+      expect(find.text('Media disamarkan'), findsOneWidget);
+      expect(find.textContaining('Test/'), findsNothing);
+      expect(find.text('test-1.jpg'), findsNothing);
+      await tap(tester, 'Pilih');
+      await back(tester);
+      await tap(tester, 'Tinjau pilihan');
+      expect(find.text('Media disamarkan'), findsOneWidget);
+      expect(find.textContaining('Test/'), findsNothing);
+      expect(find.text('test-1.jpg'), findsNothing);
+      expect(calls, ['select']);
+    },
+  );
 
   testWidgets('protection list masks details and locks ambiguous identities', (
     tester,
@@ -673,6 +698,9 @@ void main() {
       expect(find.textContaining('100 B'), findsWidgets);
       expect(find.textContaining('40 B'), findsWidgets);
       expect(find.textContaining('Dibatalkan'), findsWidgets);
+      await tap(tester, 'Kembali ke Beranda');
+      expect(find.text('Penyimpanan'), findsOneWidget);
+      expect(calls.where((call) => call == 'confirm'), hasLength(1));
     },
   );
   testWidgets('reopening an interrupted operation never sends it again', (

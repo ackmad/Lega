@@ -47,48 +47,46 @@ class ProtectionSettings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context).textTheme;
     final session = inventory.page?.session;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [AppColors.safeSurface, AppColors.surface],
-        ),
-      ),
+    final enabled = session != null && !inventory.busy && !inventory.savingMask;
+    return Panel(
+      padding: 6,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(12),
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            title: const Text('Samarkan nama dan folder'),
+            subtitle: Text(
+              session == null
+                  ? 'Tersedia setelah pemindaian media.'
+                  : 'Sembunyikan nama dan lokasi di layar Lega.',
             ),
-            child: const Icon(Icons.shield_rounded, color: AppColors.safe),
+            value: inventory.masked,
+            onChanged: !enabled
+                ? null
+                : (value) async {
+                    try {
+                      await inventory.setProtectionMask(session, value);
+                    } catch (_) {
+                      if (context.mounted)
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Preferensi belum dapat disimpan.'),
+                          ),
+                        );
+                    }
+                  },
           ),
-          const SizedBox(height: 12),
-          Text('Privasi dan perlindungan', style: theme.titleMedium),
-          const SizedBox(height: 6),
-          const Text(
-            'Analisis berjalan di HP. Indeks privat tidak ikut dicadangkan. Aplikasi tidak menyimpan teks hasil pembacaan gambar.',
-          ),
-          const SizedBox(height: 8),
-          if (session == null)
-            Text(
-              !inventory.allowed
-                  ? 'Izinkan akses media untuk meninjau perlindungan.'
-                  : 'Pindai media untuk meninjau perlindungan. Keputusan Simpan tetap berlaku untuk file yang sama.',
-            ),
-          TextButton.icon(
-            icon: const Icon(Icons.verified_user_outlined),
-            label: const Text('Daftar perlindungan'),
-            onPressed: session == null || inventory.busy
+          const Divider(height: 1),
+          SettingsRow(
+            Icons.verified_user_outlined,
+            'Daftar perlindungan',
+            subtitle: session == null
+                ? (!inventory.allowed
+                      ? 'Izinkan akses media untuk meninjau perlindungan.'
+                      : 'Pindai media untuk meninjau perlindungan. Keputusan Simpan tetap berlaku untuk file yang sama.')
+                : 'Media yang disimpan, favorit dan bukti transfer.',
+            onTap: !enabled
                 ? null
                 : () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -96,10 +94,22 @@ class ProtectionSettings extends StatelessWidget {
                     ),
                   ),
           ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.layers_clear_rounded),
-            label: const Text('Hapus indeks media'),
-            onPressed: inventory.busy ? null : () => _confirmReset(context),
+          const Divider(height: 1),
+          SettingsRow(
+            Icons.layers_clear_rounded,
+            'Hapus indeks media',
+            tint: AppColors.caution,
+            subtitle: 'File asli dan keputusan Simpan tetap ada.',
+            onTap: inventory.busy || inventory.savingMask
+                ? null
+                : () => _confirmReset(context),
+          ),
+          const Divider(height: 1),
+          const SettingsRow(
+            Icons.lock_outline_rounded,
+            'Privasi dan perlindungan',
+            subtitle:
+                'Analisis berjalan di HP. Indeks privat tidak ikut dicadangkan. Teks OCR tidak disimpan.',
           ),
         ],
       ),
@@ -177,7 +187,7 @@ class _ProtectionsState extends State<_Protections> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'Perlindungan',
+          'Media Dilindungi',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -204,8 +214,11 @@ class _ProtectionsState extends State<_Protections> {
                 ] else if (current == null)
                   const Text('Membaca perlindungan…')
                 else ...[
-                  const Text(
-                    'Hasil pindai terakhir mencakup keputusan Simpan, favorit Android dan perlindungan bukti transfer. Ketuk media untuk memeriksanya.',
+                  const Panel(
+                    hero: true,
+                    child: Text(
+                      'Hasil pindai terakhir mencakup keputusan Simpan, favorit Android dan perlindungan bukti transfer. Ketuk media untuk memeriksanya.',
+                    ),
                   ),
                   if (current.missing > 0)
                     Padding(
@@ -218,7 +231,7 @@ class _ProtectionsState extends State<_Protections> {
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Samarkan nama dan folder'),
                     subtitle: const Text(
-                      'Hanya di daftar ini. Detail tetap terlihat di pratinjau.',
+                      'Nama dan lokasi disembunyikan di layar Lega. Isi pratinjau tetap terlihat.',
                     ),
                     value: current.mask,
                     onChanged: (mask) => _load(current.offset, mask: mask),
