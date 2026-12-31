@@ -3,7 +3,7 @@ package com.mycleaningmemories.my_cleaning_memories
 import android.database.sqlite.SQLiteDatabase
 
 internal data class HashTarget(
-    val volume: String, val id: Long, val video: Boolean, val size: Long, val generation: Long?,
+    val volume: String, val id: Long, val video: Boolean, val size: Long, val generation: Long?, val name: String?,
 )
 
 internal class DuplicateStore(private val db: SQLiteDatabase) {
@@ -79,12 +79,12 @@ internal class DuplicateStore(private val db: SQLiteDatabase) {
 
     fun pending(session: String): List<HashTarget> {
         val items = mutableListOf<HashTarget>()
-        db.rawQuery("""SELECT h.volume,h.media_id,f.video,h.size,f.generation FROM hashes h
+        db.rawQuery("""SELECT h.volume,h.media_id,f.video,h.size,f.generation,f.name FROM hashes h
             JOIN files f USING(session,volume,media_id)
             WHERE h.session=? AND h.done=0 LIMIT 8""",arrayOf(session)).use {
             while (it.moveToNext()) {
                 items.add(HashTarget(it.getString(0),it.getLong(1),it.getInt(2)==1,it.getLong(3),
-                    if (it.isNull(4)) null else it.getLong(4)))
+                    if (it.isNull(4)) null else it.getLong(4),it.getString(5)))
             }
         }
         check(items.isNotEmpty())

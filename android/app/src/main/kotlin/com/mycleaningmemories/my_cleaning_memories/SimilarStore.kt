@@ -87,7 +87,7 @@ internal class SimilarStore(private val db: SQLiteDatabase, private val reviews:
         }
     }
 
-    fun readBatch(context: Context, session: String, guard: () -> Unit) {
+    fun readBatch(context: Context, session: String, item: ScanItem, guard: () -> Unit) {
         val results = mutableListOf<Pair<Long,VisualHash?>>()
         var failed = 0
         db.rawQuery("""SELECT v.id AS visual_id,f.* FROM visual_features v
@@ -95,6 +95,7 @@ internal class SimilarStore(private val db: SQLiteDatabase, private val reviews:
             WHERE v.session=? AND v.done=0 LIMIT 12""",arrayOf(session)).use { row ->
             while (row.moveToNext()) {
                 guard()
+                item.update(session,"similar",row.text("name"))
                 val hash = try {
                     val uri = with(reviews) { row.currentUri(context) } ?: throw IOException()
                     val value = decode(context,uri)

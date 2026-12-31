@@ -9,6 +9,7 @@ void main() {
   const service = AndroidAppService(channel: channel);
 
   tearDown(() {
+    service.setScanLaunchHandler(null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });
@@ -48,4 +49,65 @@ void main() {
       'openCacheSettings',
     ]);
   });
+
+  test(
+    'bridges notification permission, service controls, and scan launch',
+    () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            return switch (call.method) {
+              'requestScanNotificationAccess' ||
+              'startBackgroundScan' ||
+              'controlBackgroundScan' => true,
+              'getBackgroundScanState' => {
+                'active': true,
+                'source': 'media',
+                'session': 's1',
+              },
+              'consumeScanLaunch' => {'source': 'media', 'session': 's1'},
+              _ => null,
+            };
+          });
+      final launch = <String, Object?>{'source': 'media', 'session': 's1'};
+      Map<String, Object?>? received;
+      service.setScanLaunchHandler((value) async => received = value);
+
+      expect(await service.requestScanNotificationAccess(), isTrue);
+      expect(
+        await service.startBackgroundScan(source: 'media', session: 's1'),
+        isTrue,
+      );
+      expect(
+        await service.controlBackgroundScan(
+          action: 'pause',
+          source: 'media',
+          session: 's1',
+        ),
+        isTrue,
+      );
+      expect((await service.getBackgroundScanState())?['session'], 's1');
+      expect(await service.consumeScanLaunch(), launch);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final codec = const StandardMethodCodec();
+      final response = await messenger.handlePlatformMessage(
+        channel.name,
+        codec.encodeMethodCall(MethodCall('openScanFromNotification', launch)),
+        null,
+      );
+      expect(codec.decodeEnvelope(response!), isTrue);
+      expect(received, launch);
+      await service.acknowledgeScanLaunch(launch);
+      expect(calls.map((call) => call.method), [
+        'requestScanNotificationAccess',
+        'startBackgroundScan',
+        'controlBackgroundScan',
+        'getBackgroundScanState',
+        'consumeScanLaunch',
+        'acknowledgeScanLaunch',
+      ]);
+    },
+  );
 }

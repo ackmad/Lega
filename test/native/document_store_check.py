@@ -21,27 +21,28 @@ with tempfile.TemporaryDirectory() as directory:
     for sql in queries:
         if sql.startswith('CREATE'):
             db.execute(sql)
-    db.execute(query('INSERT INTO source'), ('session', 'primary:Test', 1, 0))
+    db.execute(query('INSERT INTO source'), ('session', 'primary:Test', 1, 0, 'running'))
     db.execute(query('INSERT OR IGNORE INTO pending'), ('primary:Test',))
     db.commit()
-    state = query('SELECT processed,skipped')
-    assert db.execute(state).fetchone() == (0, 0, 0)
+    state = query('SELECT processed,skipped,state')
+    assert db.execute(state).fetchone() == (0, 0, 'running')
     insert = query('INSERT OR IGNORE INTO documents')
     row = ('primary:Test/0.txt', '0.txt', 'text', None, None, None)
     db.execute(insert, row)
     db.execute(query('UPDATE source SET processed'), (1, 0))
     db.rollback()
-    assert db.execute(state).fetchone() == (0, 0, 0)
+    assert db.execute(state).fetchone() == (0, 0, 'running')
     db.execute(insert, row)
     db.execute(insert, row)
     for i in range(1, 82):
         db.execute(insert, (f'primary:Test/{i}.pdf', f'{i}.pdf', 'pdf', i*1048576, i, 'application/pdf'))
     db.execute('DELETE FROM pending WHERE id=?', ('primary:Test',))
     db.execute(query('UPDATE source SET processed'), (83, 1))
+    db.execute("UPDATE source SET state='complete' WHERE slot=1")
     db.commit()
     db.close()
     db = sqlite3.connect(path)
-    assert db.execute(state).fetchone() == (83, 1, 1)
+    assert db.execute(state).fetchone() == (83, 1, 'complete')
     template = query('SELECT * FROM documents$filter')
 
     def page(offset=0, conditions='', args=(), order='size'):

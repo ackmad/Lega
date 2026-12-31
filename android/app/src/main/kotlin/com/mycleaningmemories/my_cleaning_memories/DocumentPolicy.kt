@@ -13,7 +13,9 @@ internal object DocumentPolicy {
     fun allowsRequest(method: String, args: Map<*,*>): Boolean = when (method) {
         "pick" -> args["tree"] is Boolean && args.keys.all { it == "session" || it == "tree" }
         "page" -> args.keys.all { it in pageFields }
+        "scanStatus" -> args.isEmpty()
         "batch", "forget" -> args.keys == setOf("session")
+        "pauseScan", "cancelScan" -> args.keys == setOf("session") && !(args["session"] as? String).isNullOrBlank()
         "preview" -> args.keys == setOf("session","documentKey") &&
             (args["documentKey"] is Int || args["documentKey"] is Long)
         else -> false

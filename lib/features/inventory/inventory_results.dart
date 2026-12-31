@@ -20,10 +20,14 @@ class InventoryResults extends StatelessWidget {
     super.key,
     required this.inventory,
     required this.onHome,
+    required this.onScan,
+    this.onOpenScan,
   });
 
   final MediaInventory inventory;
   final VoidCallback onHome;
+  final VoidCallback? onOpenScan;
+  final VoidCallback onScan;
 
   @override
   Widget build(BuildContext context) {
@@ -39,10 +43,13 @@ class InventoryResults extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(18, 20, 18, 24),
           children: [
             Text(
-              inventory.running ? 'Pemindaian' : 'Hasil pindai',
+              inventory.running && onOpenScan == null
+                  ? 'Pemindaian'
+                  : 'Hasil pindai',
               style: theme.headlineSmall,
             ),
             const SizedBox(height: 14),
+            if (!inventory.running) const DocumentScanStatus(),
             if (inventory.report case final report?)
               Align(
                 alignment: Alignment.centerLeft,
@@ -82,7 +89,10 @@ class InventoryResults extends StatelessWidget {
               const SizedBox(height: 12),
             ],
             if (scanning) ...[
-              _ScanControls(inventory),
+              if (inventory.running && onOpenScan != null)
+                MediaScanStatus(inventory: inventory, onOpen: onOpenScan!)
+              else
+                _ScanControls(inventory, onScan),
               const SizedBox(height: 16),
             ],
             if (!inventory.running) ...[
@@ -109,7 +119,7 @@ class InventoryResults extends StatelessWidget {
                   !inventory.busy &&
                   !inventory.paused) ...[
                 const SizedBox(height: 14),
-                ScanButton(inventory: inventory, onScan: inventory.scan),
+                ScanButton(inventory: inventory, onScan: onScan),
               ],
               if (page == null) ...[
                 const SizedBox(height: 12),
@@ -180,29 +190,51 @@ class InventoryResults extends StatelessWidget {
   }
 }
 
-class _ScanControls extends StatelessWidget {
-  const _ScanControls(this.inventory);
+class MediaScanStatus extends StatelessWidget {
+  const MediaScanStatus({
+    super.key,
+    required this.inventory,
+    required this.onOpen,
+  });
   final MediaInventory inventory;
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context) {
+    final current = inventory.progress;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _scanTitle(inventory),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        if (current != null) Text('${current.processed} media diperiksa'),
+        if (inventory.running)
+          TextButton(onPressed: onOpen, child: const Text('Buka Pemindaian')),
+      ],
+    );
+  }
+}
+
+String _scanTitle(MediaInventory inventory) =>
+    switch (inventory.pendingAction) {
+      ScanAction.pause => 'Menyimpan progres…',
+      ScanAction.cancel => 'Membatalkan pemindaian…',
+      null when inventory.paused => 'Pemindaian dijeda',
+      null when inventory.publishing => 'Memeriksa hasil pindai…',
+      null => inventory.progress?.title ?? 'Menyiapkan pemindaian',
+    };
+
+class _ScanControls extends StatelessWidget {
+  const _ScanControls(this.inventory, this.onScan);
+  final MediaInventory inventory;
+  final VoidCallback onScan;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final current = inventory.progress;
-    final title = switch (inventory.pendingAction) {
-      ScanAction.pause => 'Menyimpan progres…',
-      ScanAction.cancel => 'Membatalkan pemindaian…',
-      null when inventory.paused => 'Pemindaian dijeda',
-      null when inventory.publishing => 'Memeriksa hasil pindai…',
-      null => switch (current?.stage) {
-        'duplicates' => 'Memeriksa duplikat',
-        'similar' => 'Memeriksa foto mirip',
-        'receipts' => 'Memeriksa bukti transfer di perangkat',
-        'matching' => 'Menyusun pasangan foto',
-        'video' => 'Memeriksa video',
-        'image' => 'Memeriksa gambar',
-        _ => 'Menyiapkan pemindaian',
-      },
-    };
+    final title = _scanTitle(inventory);
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -232,28 +264,24 @@ class _ScanControls extends StatelessWidget {
           if (current != null) ...[
             const SizedBox(height: 6),
             Text('${current.processed} media diperiksa', style: text.bodyLarge),
-            if (current.ocrTotal != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                '${current.ocrChecked} dari ${current.ocrTotal} kandidat diperiksa',
-              ),
-            ] else if (current.stage == 'receipts')
-              const Text('Menyiapkan daftar gambar…')
-            else if (current.visualTotal != null &&
-                current.visualChecked != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                '${current.visualChecked} dari ${current.visualTotal} gambar diperiksa',
-              ),
-            ] else if (current.hashTotal != null &&
-                current.hashChecked != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                '${current.hashChecked} dari ${current.hashTotal} kandidat duplikat diperiksa',
-              ),
-              if (current.hashFailed > 0)
-                Text('${current.hashFailed} file gagal diverifikasi'),
-            ] else if (current.reused > 0)
+            if (title != current.title) Text(current.title),
+            if (current.counts case (
+              final checked,
+              final total,
+              final kind,
+            )) ...[
+              Text('$checked dari $total $kind diperiksa'),
+              if (total > 0) LinearProgressIndicator(value: checked / total),
+            ] else if (!current.ready)
+              const Text('Total belum diketahui'),
+            if (current.skipped case final skipped?) Text('$skipped dilewati'),
+            if (current.stage == 'duplicates' && current.hashFailed > 0)
+              Text('${current.hashFailed} file gagal diverifikasi'),
+            if (current.stage == 'similar' && current.visualFailed > 0)
+              Text('${current.visualFailed} gambar gagal diperiksa'),
+            if (!inventory.paused && !inventory.publishing)
+              ScanItemLabel(masked: current.masked, item: current.item),
+            if (current.reused > 0)
               Text('Metadata ${current.reused} file masih sesuai.'),
           ],
           if (!inventory.publishing) ...[
@@ -267,7 +295,7 @@ class _ScanControls extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             if (inventory.paused)
-              ScanButton(inventory: inventory, onScan: inventory.scan)
+              ScanButton(inventory: inventory, onScan: onScan)
             else
               FilledButton.icon(
                 style: FilledButton.styleFrom(

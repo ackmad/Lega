@@ -44,16 +44,15 @@ private data class DocumentRow(val id: String, val name: String, val kind: Strin
 
 internal class LocalDocuments(private val context: Context) {
     @Volatile var foreground = false
-    @Volatile private var closed = false
+    val scanItem = ScanItem(context)
+    private val scanLock = Any()
     private val resolver = context.contentResolver
     private val path = File(context.noBackupFilesDir,"documents.db")
     private val columns = arrayOf(Doc.COLUMN_DOCUMENT_ID,Doc.COLUMN_DISPLAY_NAME,Doc.COLUMN_MIME_TYPE,
         Doc.COLUMN_SIZE,Doc.COLUMN_LAST_MODIFIED,Doc.COLUMN_FLAGS)
 
-    fun close() { closed = true }
-
-    private fun active() {
-        if (!foreground || closed) throw DocumentError("paused")
+    private fun active(background: Boolean = false) {
+        if (!foreground && !background) throw DocumentError("paused")
     }
 
     fun register(messenger: BinaryMessenger, pick: (Boolean) -> Intent?) {
@@ -63,6 +62,17 @@ internal class LocalDocuments(private val context: Context) {
                 val fields = call.arguments as? Map<*,*> ?: throw DocumentError("invalid_action")
                 if (!DocumentPolicy.allowsRequest(call.method,fields)) throw DocumentError("invalid_action")
                 active()
+                if (call.method == "scanStatus") {
+                    result.success(scanState())
+                    return@setMethodCallHandler
+                }
+                if (call.method == "cancelScan" || call.method == "pauseScan") {
+                    val session = requireNotNull(call.argument<String>("session"))
+                    if (call.method == "cancelScan") cancelScan(session) else pauseScan(session)
+                    ScanForegroundService.dismissCheckpoint(context,"documents",session)
+                    result.success(true)
+                    return@setMethodCallHandler
+                }
                 val tree = call.argument<Boolean>("tree") == true
                 val selection = if (call.method == "pick") pick(tree) else null
                 if (call.method == "pick" && selection == null) {
@@ -70,8 +80,10 @@ internal class LocalDocuments(private val context: Context) {
                 } else if (call.method == "page" && !path.exists()) {
                     result.success(null)
                 } else {
-                    result.success(SQLiteDatabase.openOrCreateDatabase(path,null).use { db ->
-                        handle(db,call,selection,tree)
+                    result.success(synchronized(scanLock) {
+                        SQLiteDatabase.openOrCreateDatabase(path,null).use { db ->
+                            handle(db,call,selection,tree)
+                        }
                     })
                 }
             } catch (e: DocumentError) {
@@ -86,15 +98,69 @@ internal class LocalDocuments(private val context: Context) {
         }
     }
 
-    private fun handle(db: SQLiteDatabase, call: MethodCall, selection: Intent?, tree: Boolean): Any? {
-        active()
-        db.execSQL("""CREATE TABLE IF NOT EXISTS source (
-            slot INTEGER PRIMARY KEY, session TEXT NOT NULL, root TEXT NOT NULL, tree INTEGER NOT NULL,
-            processed INTEGER NOT NULL, skipped INTEGER NOT NULL)""")
-        db.execSQL("""CREATE TABLE IF NOT EXISTS pending (id TEXT PRIMARY KEY)""")
-        db.execSQL("""CREATE TABLE IF NOT EXISTS documents (
-            key INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-            kind TEXT NOT NULL, size INTEGER, modified INTEGER, mime TEXT)""")
+    internal fun scanNextBatch(session: String): Map<String, Any>? = synchronized(scanLock) {
+        if (!path.exists()) return@synchronized null
+        SQLiteDatabase.openOrCreateDatabase(path,null).use { db ->
+            val call = MethodCall("batch", mapOf("session" to session))
+            handle(db,call,null,false,background=true) as? Map<String, Any>
+        }
+    }
+
+    internal fun scanState(): Map<String, Any>? = synchronized(scanLock) {
+        if (!path.exists()) return@synchronized null
+        SQLiteDatabase.openOrCreateDatabase(path,null).use { db ->
+            initialize(db)
+            db.rawQuery("SELECT session,root,tree,processed,skipped,state FROM source WHERE slot=1",null).use {
+                if (!it.moveToFirst()) return@use null
+                val source = Source(it.text("session")!!, it.text("root")!!, it.number("tree") == 1L)
+                verify(source,background=true)
+                mapOf(
+                    "session" to source.session,
+                    "tree" to (it.number("tree") == 1L),
+                    "processed" to (it.number("processed") ?: 0L),
+                    "skipped" to (it.number("skipped") ?: 0L),
+                    "state" to it.text("state")!!,
+                    "ready" to (it.text("state") == "complete"),
+                )
+            }
+        }
+    }
+
+    internal fun resumeScan(session: String) = transitionScan(session,"running",setOf("paused","running"))
+    internal fun pauseScan(session: String) = transitionScan(session,"paused",setOf("running","paused"))
+    internal fun cancelScan(session: String) = transitionScan(session,"cancelled",setOf("running","paused","cancelled"))
+
+    private fun transitionScan(session: String, target: String, allowed: Set<String>) = synchronized(scanLock) {
+        if (!path.exists()) throw DocumentError("changed")
+        SQLiteDatabase.openOrCreateDatabase(path,null).use { db ->
+            initialize(db)
+            db.atomic {
+                val sourceAndState = db.rawQuery(
+                    "SELECT root,tree,state FROM source WHERE slot=1 AND session=?",arrayOf(session),
+                ).use {
+                    if (!it.moveToFirst()) throw DocumentError("changed")
+                    Pair(Source(session,it.text("root")!!,it.number("tree")==1L),it.text("state")!!)
+                }
+                if (sourceAndState.second !in allowed)
+                    throw DocumentError(if (sourceAndState.second == "cancelled") "cancelled" else "paused")
+                verify(sourceAndState.first,background=true)
+                db.execSQL("UPDATE source SET state=? WHERE slot=1 AND session=? AND state=?",
+                    arrayOf(target,session,sourceAndState.second))
+                if (target == "cancelled") db.delete("pending",null,null)
+                scanItem.clear()
+            }
+        }
+    }
+
+    private fun handle(
+        db: SQLiteDatabase,
+        call: MethodCall,
+        selection: Intent?,
+        tree: Boolean,
+        background: Boolean = false,
+    ): Any? {
+        active(background)
+        initialize(db)
         val old = db.rawQuery("SELECT * FROM source WHERE slot=1",null).use {
             if (it.moveToFirst()) Source(it.text("session")!!,it.text("root")!!,it.number("tree")==1L) else null
         }
@@ -108,12 +174,13 @@ internal class LocalDocuments(private val context: Context) {
         val expected = call.argument<String>("session")
         if (expected != null && old?.session != expected) throw DocumentError("changed")
         if (call.method == "forget") {
+            scanItem.clear()
             if (old != null) release(old.uri)
             db.atomic { clear(db) }
             return true
         }
         val source = if (selection != null) select(db,selection,tree,old) else old ?: return null
-        verify(source)
+        verify(source,background=background)
         when (call.method) {
             "pick" -> Unit
             "page" -> {
@@ -122,7 +189,17 @@ internal class LocalDocuments(private val context: Context) {
             }
             "batch" -> {
                 if (expected != source.session) throw DocumentError("changed")
-                batch(db,source)
+                val state = documentState(db,source.session)
+                if (state == "paused" && !background) {
+                    db.execSQL("UPDATE source SET state='running' WHERE slot=1 AND session=? AND state='paused'",
+                        arrayOf(source.session))
+                } else if (state != "running") {
+                    throw DocumentError(if (state == "cancelled") "cancelled" else "paused")
+                }
+                if (!background && state == "paused") {
+                    ScanForegroundService.dismissCheckpoint(context,"documents",source.session)
+                }
+                batch(db,source,background)
             }
             "preview" -> {
                 if (expected != source.session) throw DocumentError("changed")
@@ -131,12 +208,34 @@ internal class LocalDocuments(private val context: Context) {
             else -> throw DocumentError("unavailable")
         }
         val data = page(db,source,call)
-        verify(source)
+        verify(source,background=background)
         return data
     }
 
-    private fun verify(source: Source, persisted: Boolean = true) {
-        active()
+    private fun initialize(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS source (
+            slot INTEGER PRIMARY KEY, session TEXT NOT NULL, root TEXT NOT NULL, tree INTEGER NOT NULL,
+            processed INTEGER NOT NULL, skipped INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'running')""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS pending (id TEXT PRIMARY KEY)""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS documents (
+            key INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+            kind TEXT NOT NULL, size INTEGER, modified INTEGER, mime TEXT)""")
+        val hasState = db.rawQuery("PRAGMA table_info(source)",null).use { cursor ->
+            var found = false
+            while (cursor.moveToNext()) {
+                if (cursor.getString(cursor.getColumnIndexOrThrow("name")) == "state") found = true
+            }
+            found
+        }
+        if (!hasState) {
+            db.execSQL("ALTER TABLE source ADD COLUMN state TEXT NOT NULL DEFAULT 'running'")
+            db.execSQL("""UPDATE source SET state=CASE WHEN EXISTS(SELECT 1 FROM pending)
+                THEN 'paused' ELSE 'complete' END WHERE slot=1""")
+        }
+    }
+
+    private fun verify(source: Source, persisted: Boolean = true, background: Boolean = false) {
+        active(background)
         val info = context.packageManager.resolveContentProvider(DocumentPolicy.AUTHORITY,0)
             ?: throw DocumentError("not_local")
         if (!DocumentPolicy.provider(info.authority,info.packageName,
@@ -184,8 +283,9 @@ internal class LocalDocuments(private val context: Context) {
         try {
             db.atomic {
                 clear(db)
-                db.execSQL("INSERT INTO source VALUES(1,?,?,?,?,0)",
-                    arrayOf<Any>(source.session,root,if (tree) 1 else 0,if (tree) 0 else 1))
+                db.execSQL("INSERT INTO source VALUES(1,?,?,?,?,0,?)",
+                    arrayOf<Any>(source.session,root,if (tree) 1 else 0,if (tree) 0 else 1,
+                        if (tree) "running" else "complete"))
                 insert(db,row)
                 verify(source)
             }
@@ -230,15 +330,26 @@ internal class LocalDocuments(private val context: Context) {
         }
     }
 
+    private fun documentState(db: SQLiteDatabase, session: String): String =
+        db.rawQuery("SELECT state FROM source WHERE slot=1 AND session=?",arrayOf(session)).use {
+            if (!it.moveToFirst()) throw DocumentError("changed")
+            it.getString(0)
+        }
+
     // Commit complete directories only. A cursor position is not a stable SAF checkpoint.
-    private fun batch(db: SQLiteDatabase, source: Source) {
+    private fun batch(db: SQLiteDatabase, source: Source, background: Boolean = false) {
         var processed = 0
         repeat(8) {
+            if (documentState(db,source.session) != "running") return
             val parent = db.rawQuery("SELECT id FROM pending ORDER BY rowid LIMIT 1",null).use {
-                if (!it.moveToFirst()) return
+                if (!it.moveToFirst()) {
+                    db.execSQL("UPDATE source SET state='complete' WHERE slot=1 AND session=? AND state='running'",
+                        arrayOf(source.session))
+                    return
+                }
                 it.getString(0)
             }
-            verify(source)
+            verify(source,background=background)
             if (!source.tree || (parent != source.root && !parent.startsWith(source.root+"/")) ||
                 !DocumentPolicy.allowed(parent,true)) throw DocumentError("restricted")
             val uri = Docs.buildChildDocumentsUriUsingTree(source.uri,parent)
@@ -250,18 +361,25 @@ internal class LocalDocuments(private val context: Context) {
                     var seen = 0
                     var skipped = 0
                     while (it.moveToNext()) {
-                        if (seen++ % 100 == 0) active()
+                        if (seen++ % 100 == 0) active(background)
                         val row = it.metadata()
                         if (row == null || !DocumentPolicy.child(parent,row.id)) skipped++
-                        else insert(db,row)
+                        else {
+                            scanItem.update(source.session,"documents",row.name)
+                            insert(db,row)
+                        }
                     }
-                    verify(source)
+                    verify(source,background=background)
                     db.delete("pending","id=?",arrayOf(parent))
                     db.execSQL("UPDATE source SET processed=processed+?,skipped=skipped+?",arrayOf(seen,skipped))
                     processed += seen
                 }
             }
             if (processed >= 200) return
+        }
+        if (db.rawQuery("SELECT 1 FROM pending LIMIT 1",null).use { !it.moveToFirst() }) {
+            db.execSQL("UPDATE source SET state='complete' WHERE slot=1 AND session=? AND state='running'",
+                arrayOf(source.session))
         }
     }
 
@@ -271,15 +389,16 @@ internal class LocalDocuments(private val context: Context) {
     private fun page(db: SQLiteDatabase, source: Source, call: MethodCall): Map<String,Any> {
         val offset = call.argument<Int>("offset") ?: 0
         require(offset >= 0 && offset % 40 == 0)
-        val state = db.rawQuery("""SELECT processed,skipped,NOT EXISTS(SELECT 1 FROM pending) AS ready
+        val state = db.rawQuery("""SELECT processed,skipped,state
             FROM source WHERE slot=1""",null).use {
             check(it.moveToFirst())
             mapOf("session" to source.session,"tree" to source.tree,
-                "source" to DocumentPolicy.label(source.root.substringAfter(':')),
+                "source" to if (scanItem.masked) "Sumber disamarkan" else DocumentPolicy.label(source.root.substringAfter(':')),
                 "processed" to it.number("processed")!!,"skipped" to it.number("skipped")!!,
-                "ready" to (it.number("ready") == 1L))
+                "state" to it.text("state")!!,"ready" to (it.text("state") == "complete"))
         }
-        if (state["ready"] != true) return state
+        if (state["ready"] != true) return state + scanItem.fields(source.session,"documents")
+        scanItem.clear()
         val kind = call.argument<String>("kind") ?: "all"
         val size = call.argument<String>("size") ?: "all"
         val age = call.argument<String>("age") ?: "all"

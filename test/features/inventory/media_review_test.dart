@@ -408,6 +408,10 @@ void main() {
         'sensitive': false,
       };
       messenger.setMockMethodCallHandler(documents, (call) async {
+        if (call.method == 'scanStatus') {
+          expect(call.arguments, isEmpty);
+          return remembered ? {'session': 'docs', 'state': 'complete'} : null;
+        }
         actions.add(call.method);
         switch (call.method) {
           case 'page':

@@ -57,11 +57,12 @@ internal class ReceiptStore(private val db: SQLiteDatabase, private val reviews:
         return result
     }
 
-    fun readBatch(context: Context, session: String, reader: ReceiptReader, guard: () -> Unit) {
+    fun readBatch(context: Context, session: String, reader: ReceiptReader, item: ScanItem, guard: () -> Unit) {
         val batch = mutableListOf<Array<Any>>()
         db.rawQuery("""SELECT f.* FROM receipt_queue q JOIN review_items f USING(session,volume,media_id)
             WHERE q.session=? AND q.state IS NULL LIMIT 3""",arrayOf(session)).use { row ->
             while (row.moveToNext()) {
+                item.update(session,"receipts",row.text("name"))
                 val finding = inspect(context,reader,row,false,guard)
                 batch.add(arrayOf(finding.state,finding.reasons,session,row.text("volume")!!,row.number("media_id")!!))
             }

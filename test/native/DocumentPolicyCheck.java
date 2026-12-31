@@ -40,6 +40,13 @@ class DocumentPolicyCheck {
         check(policy.allowsRequest("page",Map.of("kind","text","age","all","size","all",
             "sort","size","since",1L,"offset",0,"session","s")));
         check(policy.allowsRequest("batch",Map.of("session","s")));
+        check(policy.allowsRequest("scanStatus",Map.of()));
+        check(!policy.allowsRequest("scanStatus",Map.of("uri","content://other")));
+        check(policy.allowsRequest("pauseScan",Map.of("session","s")));
+        check(!policy.allowsRequest("pauseScan",Map.of("session","")));
+        check(!policy.allowsRequest("cancelScan",Map.of("session"," ")));
+        check(policy.allowsRequest("cancelScan",Map.of("session","s")));
+        check(!policy.allowsRequest("cancelScan",Map.of("session","s","documentKey",1)));
         check(policy.allowsRequest("forget",Map.of("session","s")));
         check(policy.allowsRequest("preview",Map.of("session","s","documentKey",1)));
         check(!policy.allowsRequest("preview",Map.of("session","s","id",1)));
@@ -59,6 +66,6 @@ class DocumentPolicyCheck {
             check(!policy.canCleanMedia(0L,"test."+ext,"image/jpeg"));
             check(!policy.canCleanMedia(1L,"test."+ext,"video/mp4"));
         }
-        System.out.println("PASS: SAF provider, scope, read-only commands, bounded UTF-8 and media eligibility");
+        System.out.println("PASS: SAF provider, scope, read-only commands, bounded cancel, UTF-8 and media eligibility");
     }
 }

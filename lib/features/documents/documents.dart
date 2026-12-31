@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/android_app_service.dart';
 import '../../core/app_theme.dart';
 import '../../core/storage_stats.dart';
 
@@ -108,6 +111,145 @@ Future<void> openLocalDocumentFolderPicker(BuildContext context) async {
   );
 }
 
+class ScanItemLabel extends StatelessWidget {
+  const ScanItemLabel({super.key, required this.masked, this.item});
+  final bool masked;
+  final String? item;
+  @override
+  Widget build(BuildContext context) {
+    if (masked) return const Text('Nama file disamarkan');
+    if (item == null || item!.isEmpty) return const SizedBox.shrink();
+    return Text(
+      'Terakhir diperiksa · $item',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+class DocumentScanStatus extends StatefulWidget {
+  const DocumentScanStatus({super.key});
+  @override
+  State<DocumentScanStatus> createState() => _DocumentScanStatusState();
+}
+
+class _DocumentScanStatusState extends State<DocumentScanStatus>
+    with WidgetsBindingObserver {
+  late final StreamSubscription<String> _controls;
+  Timer? _timer;
+  int _revision = 0;
+  bool _visible = false;
+  bool _active = false;
+  Map? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _controls = const AndroidAppService().scanControls.listen((source) {
+      if (source == 'documents') _refresh();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = ModalRoute.isCurrentOf(context) ?? true;
+    _refresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+    } else if (state == AppLifecycleState.paused) {
+      _revision++;
+      _timer?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _controls.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    _timer?.cancel();
+    final revision = ++_revision;
+    if (!_visible) return;
+    Map? status;
+    var active = false;
+    try {
+      final service = await const AndroidAppService().getBackgroundScanState();
+      if (!mounted || revision != _revision) return;
+      active = service?['active'] == true && service?['source'] == 'documents';
+      status = active
+          ? (service?['progress'] as Map? ?? service)
+          : await _DocumentsState.channel.invokeMapMethod<String, Object?>(
+              'scanStatus',
+              const {},
+            );
+    } on Exception {
+      // A missing or revoked folder has no usable checkpoint.
+    }
+    if (!mounted || revision != _revision) return;
+    setState(() {
+      _active = active;
+      _status = status;
+    });
+    if (active) _timer = Timer(const Duration(milliseconds: 700), _refresh);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = _status;
+    final session = status?['session'];
+    if (session is! String ||
+        session.isEmpty ||
+        (!_active && !{'running', 'paused'}.contains(status?['state'])))
+      return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _active
+                ? 'Pemindaian dokumen berlangsung'
+                : 'Pemindaian dokumen dijeda',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (status?['processed'] case final int count)
+            Text('$count entri diperiksa'),
+          TextButton(
+            onPressed: () =>
+                openLocalDocumentScan(context, session, resume: !_active),
+            child: Text(
+              _active ? 'Buka Pemindaian' : 'Lanjutkan pemindaian dokumen',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> openLocalDocumentScan(
+  BuildContext context,
+  String session, {
+  bool resume = false,
+}) async {
+  if (session.isEmpty) return;
+  await Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => _Documents(initialSession: session, resume: resume),
+    ),
+  );
+}
+
 class _Document {
   _Document(Map data)
     : documentKey = data['documentKey'] as int,
@@ -165,9 +307,16 @@ class _Document {
 class _Page {
   _Page(Map data, int expected)
     : session = data['session'] as String,
-      source = data['source'] as String,
+      masked = data['mask'] == true,
+      item = data['mask'] == false ? data['item'] as String? : null,
+      source = data['mask'] == true
+          ? 'Sumber disamarkan'
+          : data['source'] as String,
       tree = data['tree'] as bool,
       ready = data['ready'] as bool,
+      state =
+          data['state'] as String? ??
+          (data['ready'] == true ? 'complete' : 'running'),
       processed = data['processed'] as int,
       skipped = data['skipped'] as int,
       offset = data['offset'] as int? ?? 0,
@@ -178,6 +327,7 @@ class _Page {
           .toList() {
     if (session.isEmpty ||
         source.isEmpty ||
+        !const {'running', 'paused', 'complete', 'cancelled'}.contains(state) ||
         skipped < 0 ||
         processed < skipped ||
         count < 0 ||
@@ -191,14 +341,23 @@ class _Page {
       throw const FormatException();
   }
   final String session, source;
+  final bool masked;
+  final String? item;
   final bool tree, ready;
+  final String state;
   final int processed, skipped, offset, count;
   final List<_Document> rows;
 }
 
 class _Documents extends StatefulWidget {
-  const _Documents({this.pickFolderOnOpen = false});
+  const _Documents({
+    this.pickFolderOnOpen = false,
+    this.initialSession,
+    this.resume = false,
+  });
+  final bool resume;
   final bool pickFolderOnOpen;
+  final String? initialSession;
 
   @override
   State<_Documents> createState() => _DocumentsState();
@@ -206,6 +365,7 @@ class _Documents extends StatefulWidget {
 
 class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
   static const channel = MethodChannel('com.mycleaningmemories/documents');
+  final appService = const AndroidAppService();
   final filters = {'kind': 'all', 'size': 'all', 'age': 'all', 'sort': 'size'};
   final since = DateTime.now()
       .subtract(const Duration(days: 30))
@@ -214,27 +374,34 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
   String? message;
   bool busy = false,
       picking = false,
-      paused = false,
       background = false,
+      backgroundServiceActive = false,
+      requestingNotificationPermission = false,
       unavailable = false;
+  late final StreamSubscription<String> _controls;
+  String? pending;
   int revision = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _controls = appService.scanControls.listen((source) {
+      if (source == 'documents' && !busy && !background) _load();
+    });
     if (widget.pickFolderOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load(method: 'pick', tree: true);
       });
     } else {
-      _load();
+      _load(requestedSession: widget.initialSession, resume: widget.resume);
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _controls.cancel();
     super.dispose();
   }
 
@@ -242,7 +409,7 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       background = true;
-      if (picking) {
+      if (picking || requestingNotificationPermission) {
         setState(() => page = null);
       } else {
         revision++;
@@ -252,9 +419,15 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
         });
       }
     }
+    if (state == AppLifecycleState.resumed &&
+        !background &&
+        !busy &&
+        page?.ready == false) {
+      _load(requestedSession: page?.session);
+    }
     if (state == AppLifecycleState.resumed && background) {
       background = false;
-      if (!picking && !busy) _load();
+      if (!picking && !busy) _load(requestedSession: widget.initialSession);
     }
   }
 
@@ -288,20 +461,46 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
     String method = 'page',
     bool tree = false,
     int offset = 0,
+    String? requestedSession,
+    bool resume = false,
   }) async {
     if (busy || background) return;
     final request = ++revision;
-    final current = page?.session;
+    final current = page?.session ?? requestedSession;
+    final lastUpdate = Stopwatch();
+    var backgroundAttempted = false;
     setState(() {
       busy = true;
       picking = method == 'pick';
-      paused = false;
+      pending = null;
+      backgroundServiceActive = false;
       message = null;
     });
     try {
       var command = method;
       var session = current;
       while (mounted && request == revision) {
+        if (command == 'batch' && !backgroundAttempted && session != null) {
+          backgroundAttempted = true;
+          final service = await appService.getBackgroundScanState();
+          if (!mounted || request != revision) return;
+          if (service?['active'] == true) {
+            if (service?['source'] == 'documents' &&
+                service?['session'] == session) {
+              await _watchBackground(session, request);
+            } else {
+              message = 'Jeda pemindaian lain terlebih dahulu.';
+            }
+            return;
+          }
+          final started = await _startBackgroundScan(session, request);
+          if (!mounted || request != revision || background) return;
+          if (started) {
+            await _watchBackground(session, request);
+            return;
+          }
+          setState(() {});
+        }
         final data = await channel.invokeMapMethod<String, Object?>(command, {
           if (command == 'pick') 'tree': tree,
           if (session != null) 'session': session,
@@ -337,8 +536,31 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
         }
         unavailable = false;
         session = next.session;
-        setState(() => page = next);
-        if (next.ready || command == 'page' || paused || background) return;
+        page = next;
+        if (command != 'batch' ||
+            !lastUpdate.isRunning ||
+            lastUpdate.elapsedMilliseconds >= 200) {
+          setState(() {});
+          lastUpdate
+            ..reset()
+            ..start();
+        }
+        if (next.state == 'cancelled')
+          message = 'Pemindaian dibatalkan. File asli tetap utuh.';
+        if (next.ready) message = null;
+        if (next.ready || background || next.state == 'cancelled') return;
+        if (command == 'page') {
+          final service = await appService.getBackgroundScanState();
+          if (!mounted || request != revision) return;
+          if (service?['active'] == true &&
+              service?['source'] == 'documents' &&
+              service?['session'] == session) {
+            backgroundServiceActive = true;
+            await _watchBackground(session, request);
+            return;
+          }
+          if (!resume) return;
+        }
         command = 'batch';
       }
     } catch (e) {
@@ -347,7 +569,138 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
       if (mounted && request == revision)
         setState(() {
           busy = false;
+          pending = null;
+          backgroundServiceActive = false;
           picking = false;
+        });
+    }
+  }
+
+  Future<bool> _startBackgroundScan(String session, int request) async {
+    requestingNotificationPermission = true;
+    var permitted = false;
+    try {
+      permitted = await appService.requestScanNotificationAccess();
+    } on Exception {
+      permitted = false;
+    } finally {
+      requestingNotificationPermission = false;
+    }
+    if (!mounted || request != revision || background) return false;
+    if (!permitted) {
+      message =
+          'Izin notifikasi tidak diberikan. Pemindaian berjalan selama Lega terbuka.';
+      return false;
+    }
+    try {
+      final started = await appService.startBackgroundScan(
+        source: 'documents',
+        session: session,
+      );
+      if (!mounted || request != revision) return false;
+      backgroundServiceActive = started;
+      if (!started) {
+        message = 'Pemindaian berjalan selama Lega terbuka.';
+      }
+      return started;
+    } on Exception {
+      message = 'Pemindaian berjalan selama Lega terbuka.';
+      return false;
+    }
+  }
+
+  Future<void> _watchBackground(String session, int request) async {
+    while (mounted && request == revision) {
+      final service = await appService.getBackgroundScanState();
+      if (!mounted || request != revision) return;
+      final active =
+          service?['active'] == true &&
+          service?['source'] == 'documents' &&
+          service?['session'] == session;
+      backgroundServiceActive = active;
+      if (!active) {
+        await _reloadDocumentPage(session, request);
+        return;
+      }
+      setState(() {
+        if (service?['pending'] case final String action) pending = action;
+        if (service?['progress'] case final Map data) {
+          if (data['session'] != session) throw const FormatException();
+          if (data['ready'] != true)
+            page = _Page({
+              ...data,
+              'source': 'Dokumen lokal',
+              'mask': service?['mask'],
+              'item': service?['item'],
+            }, 0);
+        }
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+    }
+  }
+
+  Future<void> _reloadDocumentPage(String session, int request) async {
+    final data = await channel.invokeMapMethod<String, Object?>('page', {
+      'session': session,
+      ...filters,
+      'offset': 0,
+      'since': since,
+    });
+    if (!mounted || request != revision) return;
+    if (data == null || data['session'] != session)
+      throw const FormatException();
+    setState(() => page = _Page(data, 0));
+    message = null;
+    if (page?.state == 'paused') {
+      message = 'Pemindaian dijeda. Progres tersimpan untuk dilanjutkan.';
+    } else if (page?.state == 'cancelled') {
+      message = 'Pemindaian dibatalkan. File asli tetap utuh.';
+    }
+  }
+
+  Future<void> _control(String action) async {
+    final session = page?.session;
+    if (session == null || pending != null || requestingNotificationPermission)
+      return;
+    final service = backgroundServiceActive;
+    final request = service ? revision : ++revision;
+    setState(() {
+      busy = true;
+      pending = action;
+      message = null;
+    });
+    try {
+      final accepted = service
+          ? await appService.controlBackgroundScan(
+              action: action,
+              source: 'documents',
+              session: session,
+            )
+          : await channel.invokeMethod<bool>('${action}Scan', {
+              'session': session,
+            });
+      if (accepted != true) throw const FormatException();
+      if (!service) await _reloadDocumentPage(session, request);
+    } on Exception {
+      if (!mounted || request != revision) return;
+      if (!service) {
+        try {
+          await _reloadDocumentPage(session, request);
+        } on Exception catch (e) {
+          if (mounted && request == revision) _error(e);
+        }
+      }
+      if (mounted && request == revision)
+        setState(() {
+          pending = null;
+          if (page != null && !page!.ready)
+            message = 'Kontrol pemindaian belum diterima. Coba lagi.';
+        });
+    } finally {
+      if (!service && mounted && request == revision)
+        setState(() {
+          busy = false;
+          pending = null;
         });
     }
   }
@@ -449,7 +802,17 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
           const Text(
             'Entri yang tidak didukung atau dibatasi tidak ditampilkan.',
           ),
-        if (!data.ready) ...[
+        if (!data.ready && data.state != 'cancelled') ...[
+          Semantics(
+            liveRegion: true,
+            child: Text(switch (pending) {
+              'pause' => 'Menjeda dan menyimpan progres…',
+              'cancel' => 'Membatalkan pemindaian…',
+              _ => busy ? 'Memeriksa dokumen lokal' : 'Pemindaian dijeda',
+            }),
+          ),
+          const Text('Total belum diketahui'),
+          if (busy) ScanItemLabel(masked: data.masked, item: data.item),
           if (!busy)
             FilledButton(
               onPressed: () => _load(method: 'batch'),
@@ -457,10 +820,12 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
             )
           else
             OutlinedButton(
-              onPressed: paused ? null : () => setState(() => paused = true),
-              child: Text(paused ? 'Menjeda…' : 'Jeda'),
+              onPressed: pending != null || requestingNotificationPermission
+                  ? null
+                  : () => _control('pause'),
+              child: const Text('Jeda'),
             ),
-        ] else ...[
+        ] else if (data.ready) ...[
           if (data.tree) ...[
             const SizedBox(height: 12),
             _filter('kind', 'Jenis', _types),
@@ -508,10 +873,19 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
               ],
             ),
         ],
+        if (!data.ready && data.state != 'cancelled')
+          TextButton(
+            onPressed: pending != null || requestingNotificationPermission
+                ? null
+                : () => _control('cancel'),
+            child: const Text('Batalkan pemindaian'),
+          ),
         OutlinedButton(
           onPressed: busy ? null : _forget,
           child: Text(
-            data.ready ? 'Lepas sumber' : 'Batalkan dan lepas sumber',
+            data.ready || data.state == 'cancelled'
+                ? 'Lepas sumber'
+                : 'Batalkan dan lepas sumber',
           ),
         ),
       ],
@@ -568,7 +942,8 @@ class _DocumentsState extends State<_Documents> with WidgetsBindingObserver {
               const SizedBox(height: 16),
               if (message != null)
                 Semantics(liveRegion: true, child: Text(message!)),
-              if (busy && !picking) const Text('Membaca dokumen…'),
+              if (busy && !picking && page == null)
+                const Text('Membaca dokumen…'),
               if (page case final data?)
                 _results(data)
               else if (unavailable)

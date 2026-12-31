@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -246,6 +248,17 @@ class ScanProgress {
       processed = data['processed'] as int,
       reused = data['reused'] as int? ?? 0,
       stage = data['stage'] as String?,
+      masked = data['mask'] == true,
+      item = data['mask'] == false ? data['item'] as String? : null,
+      skipped =
+          data[switch (data['stage']) {
+                'duplicates' => 'hashSkipped',
+                'similar' => 'visualSkipped',
+                'receipts' => 'ocrSkipped',
+                _ => 'skipped',
+              }]
+              as int?,
+      visualFailed = data['visualFailed'] as int? ?? 0,
       ocrTotal = data['ocrTotal'] as int?,
       ocrChecked = data['ocrChecked'] as int?,
       visualTotal = data['visualTotal'] as int?,
@@ -254,6 +267,11 @@ class ScanProgress {
       hashTotal = data['hashTotal'] as int?,
       hashFailed = data['hashFailed'] as int? ?? 0,
       ready = data['ready'] as bool {
+    if ((skipped ?? 0) < 0 ||
+        (skipped ?? 0) > processed ||
+        visualFailed < 0 ||
+        visualFailed > (visualChecked ?? 0))
+      throw const FormatException();
     if ((ocrTotal == null) != (ocrChecked == null) ||
         (ocrTotal != null &&
             (ocrTotal! > processed ||
@@ -293,14 +311,48 @@ class ScanProgress {
       hashTotal,
       visualTotal,
       visualChecked;
-  final String? stage;
-  final bool ready;
+  final String? stage, item;
+  final bool ready, masked;
+  final int? skipped;
+  final int visualFailed;
+  (int, int, String)? get counts => switch (stage) {
+    'duplicates' when hashTotal != null => (
+      hashChecked!,
+      hashTotal!,
+      'kandidat duplikat',
+    ),
+    'similar' when visualTotal != null => (
+      visualChecked!,
+      visualTotal!,
+      'gambar',
+    ),
+    'receipts' when ocrTotal != null => (ocrChecked!, ocrTotal!, 'kandidat'),
+    _ => null,
+  };
+  String get title => switch (stage) {
+    'duplicates' => 'Memeriksa duplikat',
+    'similar' => 'Memeriksa foto mirip',
+    'receipts' => 'Memeriksa bukti transfer di perangkat',
+    'matching' => 'Menyusun pasangan foto',
+    'video' => 'Memeriksa video',
+    'image' => 'Memeriksa gambar',
+    'verify' => 'Memeriksa hasil pindai…',
+    _ => 'Menyiapkan pemindaian',
+  };
 }
 
 enum ScanAction { pause, cancel }
 
 class MediaInventory extends ChangeNotifier {
+  MediaInventory({
+    AndroidAppService appService = const AndroidAppService(),
+    Duration backgroundPollInterval = const Duration(milliseconds: 700),
+  }) : _appService = appService,
+       _backgroundPollInterval = backgroundPollInterval;
+
   static const _channel = MethodChannel('com.mycleaningmemories/inventory');
+  final AndroidAppService _appService;
+  final Duration _backgroundPollInterval;
   MediaAccess _access = MediaAccess.unknown;
   int _revision = 0;
   final _decisions = <(String, int), String>{};
@@ -577,6 +629,7 @@ class MediaInventory extends ChangeNotifier {
   bool loading = false;
   bool running = false;
   bool publishing = false;
+  bool backgroundServiceActive = false;
 
   bool get allowed =>
       _access == MediaAccess.full || _access == MediaAccess.partial;
@@ -603,12 +656,9 @@ class MediaInventory extends ChangeNotifier {
     notice = null;
     progress = null;
     pendingAction = null;
-    loading = running = publishing = false;
+    backgroundServiceActive = loading = running = publishing = false;
     if (allowed && !submitting) {
-      _run((revision) async {
-        await _recover(revision);
-        if (revision == _revision) await _readPage(revision);
-      });
+      _run(_restore);
     } else {
       notifyListeners();
     }
@@ -619,13 +669,16 @@ class MediaInventory extends ChangeNotifier {
       'getScanState',
     );
     if (revision != _revision) return;
-    if (state?['cleanup'] case final Map data) {
-      report = TrashReport(data);
-      final scan = state?['progress'];
-      progress = scan == null ? null : ScanProgress(scan as Map);
-    } else {
-      progress = state == null ? null : ScanProgress(state);
+    if (state?['cleanup'] case final Map data) report = TrashReport(data);
+    final scan = state?.containsKey('progress') == true
+        ? state!['progress'] as Map?
+        : state;
+    if (scan?['state'] == 'cancelled') {
+      progress = null;
+      notice = 'Pemindaian dibatalkan. File asli tetap utuh.';
+      return;
     }
+    progress = scan == null ? null : ScanProgress(scan);
   }
 
   Future<void> _readPage(
@@ -764,14 +817,18 @@ class MediaInventory extends ChangeNotifier {
 
   void pause() {
     if (!running || !canStop) return;
+    error = null;
     pendingAction = ScanAction.pause;
+    _sendPendingControl();
     notifyListeners();
   }
 
   void cancel() {
     if (!canStop) return;
+    error = null;
     pendingAction = ScanAction.cancel;
     if (running) {
+      _sendPendingControl();
       notifyListeners();
     } else {
       _run(_stop);
@@ -796,10 +853,136 @@ class MediaInventory extends ChangeNotifier {
       if (saved == null || saved['session'] != current.session)
         throw const FormatException();
       progress = ScanProgress(saved);
+      notice = null;
     }
   }
 
-  Future<void> scan() => _run((revision) async {
+  bool _sentControl = false;
+
+  void _sendPendingControl() {
+    final current = progress;
+    final action = pendingAction;
+    if (!backgroundServiceActive ||
+        current == null ||
+        action == null ||
+        _sentControl)
+      return;
+    _sentControl = true;
+    unawaited(_controlBackground(action.name, current.session, _revision));
+  }
+
+  Future<void> _controlBackground(
+    String action,
+    String session,
+    int revision,
+  ) async {
+    try {
+      if (await _appService.controlBackgroundScan(
+        action: action,
+        source: 'media',
+        session: session,
+      ))
+        return;
+    } on Exception {
+      // Leave the running session attached so the user can retry.
+    }
+    if (revision != _revision || !backgroundServiceActive) return;
+    _sentControl = false;
+    pendingAction = null;
+    error = 'Kontrol pemindaian belum diterima. Coba lagi.';
+    notifyListeners();
+  }
+
+  Future<void> openBackgroundScan() => _run(_restore);
+
+  Future<void> _restore(int revision) async {
+    final service = await _appService.getBackgroundScanState();
+    if (revision != _revision) return;
+    if (service?['active'] == true && service?['source'] == 'media') {
+      await _watchBackground(revision, service);
+      return;
+    }
+    await _recover(revision);
+    if (revision == _revision) await _readPage(revision);
+  }
+
+  Future<void> _watchBackground(
+    int revision,
+    Map<String, Object?>? service,
+  ) async {
+    while (revision == _revision) {
+      if (service?['active'] != true || service?['source'] != 'media') {
+        backgroundServiceActive = false;
+        await _recover(revision);
+        if (revision != _revision) return;
+        await _readPage(revision);
+        if (revision != _revision || service?['source'] != 'media') return;
+        if (service?['outcome'] == 'cancelled' && progress == null) {
+          error = null;
+          notice = 'Pemindaian dibatalkan. File asli tetap utuh.';
+        } else if (service?['outcome'] == 'interrupted') {
+          error = 'Pemindaian terhenti. Periksa izin dan penyimpanan.';
+        } else if (service?['outcome'] == 'complete' &&
+            page?.session == service?['session']) {
+          error = null;
+          notice = 'Pemindaian selesai.';
+        }
+        return;
+      }
+      running = backgroundServiceActive = true;
+      if (service?['progress'] case final Map data) {
+        final next = ScanProgress({
+          ...data,
+          'mask': service?['mask'],
+          'item': service?['item'],
+        });
+        if (next.session != service?['session']) throw const FormatException();
+        progress = next;
+        publishing = next.ready;
+        if (data['restarted'] == true) {
+          notice =
+              'Isi penyimpanan berubah. Volume yang berubah diperiksa ulang.';
+        }
+      }
+      final pending = service?['pending'];
+      if (pending == 'pause' || pending == 'cancel') {
+        pendingAction = pending == 'pause'
+            ? ScanAction.pause
+            : ScanAction.cancel;
+        _sentControl = true;
+      } else if (!publishing) {
+        _sendPendingControl();
+      }
+      notifyListeners();
+      await Future<void>.delayed(_backgroundPollInterval);
+      if (revision != _revision) return;
+      service = await _appService.getBackgroundScanState();
+    }
+  }
+
+  Future<void> scan({bool backgroundAllowed = false}) => _run((revision) async {
+    final started =
+        backgroundAllowed &&
+        await _appService.startBackgroundScan(
+          source: 'media',
+          session: progress?.session,
+        );
+    if (revision != _revision) return;
+    final service = await _appService.getBackgroundScanState();
+    if (revision != _revision) return;
+    if (service?['active'] == true && service?['source'] != 'media') {
+      error = 'Jeda pemindaian dokumen terlebih dahulu.';
+      return;
+    }
+    if (started || service?['active'] == true) {
+      await _watchBackground(revision, service);
+      return;
+    }
+    notice = backgroundAllowed
+        ? 'Pemindaian berjalan selama Lega terbuka.'
+        : 'Izin notifikasi tidak diberikan. Pemindaian berjalan selama Lega terbuka.';
+    notifyListeners();
+    final lastUpdate = Stopwatch();
     var resume = progress != null;
     while (revision == _revision) {
       final previous = progress;
@@ -835,15 +1018,23 @@ class MediaInventory extends ChangeNotifier {
         if (ok != true) throw const FormatException();
         progress = null;
         page = null;
-        notice = null;
         await _readPage(
           revision,
           session: next.session,
           expected: next.processed,
         );
+        if (revision == _revision) notice = 'Pemindaian selesai.';
         return;
       }
-      notifyListeners();
+      if (previous == null ||
+          previous.stage != next.stage ||
+          !lastUpdate.isRunning ||
+          lastUpdate.elapsedMilliseconds >= 200) {
+        notifyListeners();
+        lastUpdate
+          ..reset()
+          ..start();
+      }
     }
   }, scanning: true);
 
@@ -855,6 +1046,7 @@ class MediaInventory extends ChangeNotifier {
     final revision = ++_revision;
     error = notice = null;
     loading = true;
+    _sentControl = false;
     running = scanning;
     notifyListeners();
     try {
@@ -890,7 +1082,7 @@ class MediaInventory extends ChangeNotifier {
       if (revision == _revision) error = 'Data hasil tidak lengkap. Coba lagi.';
     } finally {
       if (revision == _revision) {
-        loading = running = publishing = false;
+        backgroundServiceActive = loading = running = publishing = false;
         pendingAction = null;
         notifyListeners();
       }

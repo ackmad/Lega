@@ -14,8 +14,15 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late String access;
+  var masked = true;
+  var reject = false;
+  String? outcome;
+  String? pending;
+  var notificationAccess = false;
+  var backgroundServiceActive = false;
   Map<String, Object?>? saved;
   late List<MethodCall> calls;
+  late List<MethodCall> appCalls;
   Map<String, Object?> page({int offset = 0, bool empty = false}) => {
     'session': 's1',
     'offset': offset,
@@ -44,9 +51,41 @@ void main() {
 
   setUp(() {
     access = 'full';
+    masked = true;
+    reject = false;
+    pending = outcome = null;
+    notificationAccess = false;
+    backgroundServiceActive = false;
     calls = [];
+    appCalls = [];
     saved = null;
-    messenger.setMockMethodCallHandler(app, (call) async => access);
+    messenger.setMockMethodCallHandler(app, (call) async {
+      appCalls.add(call);
+      return switch (call.method) {
+        'getMediaAccess' || 'requestMediaAccess' => access,
+        'requestScanNotificationAccess' => notificationAccess,
+        'startBackgroundScan' => backgroundServiceActive = true,
+        'controlBackgroundScan' => () {
+          final args = call.arguments as Map;
+          if (reject) return false;
+          outcome = args['action'] == 'cancel' ? 'cancelled' : 'paused';
+          if (args['action'] == 'cancel') saved = null;
+          backgroundServiceActive = false;
+          return true;
+        }(),
+        'getBackgroundScanState' => {
+          'active': backgroundServiceActive,
+          'progress': saved,
+          'mask': masked,
+          'item': 'pribadi.jpg',
+          'pending': pending,
+          'outcome': outcome,
+          'source': 'media',
+          'session': 's1',
+        },
+        _ => null,
+      };
+    });
     messenger.setMockMethodCallHandler(
       storage,
       (call) async => {
@@ -106,9 +145,19 @@ void main() {
       expect(calls.where((c) => c.method == 'readBatch'), isEmpty);
       await tap(tester, 'Pindai penyimpanan');
       expect(find.textContaining('1 media diperiksa'), findsOneWidget);
+      expect(
+        find.textContaining('Izin notifikasi tidak diberikan'),
+        findsOneWidget,
+      );
       batch.complete({'session': 's1', 'processed': 2, 'ready': true});
       await tester.pumpAndSettle();
       expect(find.textContaining('Akses terbatas'), findsOneWidget);
+      expect(find.text('Pemindaian selesai.'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('test.mp4'),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('test.mp4'), findsOneWidget);
       expect(find.textContaining('1,0 MB'), findsWidgets);
       await tap(tester, 'Berikutnya');
@@ -283,6 +332,221 @@ void main() {
       expect(find.text('Lanjutkan pemindaian'), findsNothing);
     },
   );
+
+  testWidgets('background scan resumes checkpoint and pauses through service', (
+    tester,
+  ) async {
+    saved = checkpoint(4);
+    notificationAccess = true;
+    await open(tester, (call) async => page());
+    await tap(tester, 'Lanjutkan pemindaian');
+    expect(calls.where((call) => call.method == 'readBatch'), isEmpty);
+    final start = appCalls.singleWhere(
+      (call) => call.method == 'startBackgroundScan',
+    );
+    expect(start.arguments, {'source': 'media', 'session': 's1'});
+    expect(
+      calls.where((call) => call.method == 'getScanState').length,
+      greaterThan(0),
+    );
+    expect(find.text('Jeda'), findsOneWidget);
+    await tap(tester, 'Jeda');
+    final pause = appCalls.singleWhere(
+      (call) => call.method == 'controlBackgroundScan',
+    );
+    expect((pause.arguments as Map)['action'], 'pause');
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(find.text('Lanjutkan pemindaian'), findsOneWidget);
+    await tap(tester, 'Lanjutkan pemindaian');
+    await tap(tester, 'Batalkan pemindaian');
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+    expect(
+      appCalls.where((call) => call.method == 'startBackgroundScan').length,
+      2,
+    );
+    expect(
+      (appCalls
+              .where((call) => call.method == 'controlBackgroundScan')
+              .last
+              .arguments
+          as Map)['action'],
+      'cancel',
+    );
+    expect(find.textContaining('Pemindaian dibatalkan'), findsOneWidget);
+  });
+
+  testWidgets(
+    'live scan follows notification, masking and measured stage through publish',
+    (tester) async {
+      saved = checkpoint(6);
+      backgroundServiceActive = true;
+      await open(tester, (call) async => page());
+      expect(find.text('6 media diperiksa'), findsOneWidget);
+      await tap(tester, 'Hasil');
+      expect(find.text('Buka Pemindaian'), findsOneWidget);
+      await tap(tester, 'Buka Pemindaian');
+      expect(find.text('Total belum diketahui'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.textContaining('pribadi.jpg'), findsNothing);
+      expect(find.text('Nama file disamarkan'), findsOneWidget);
+      await tap(tester, 'Beranda');
+      masked = false;
+      saved = {
+        ...checkpoint(6),
+        'stage': 'similar',
+        'hashChecked': 2,
+        'hashTotal': 2,
+        'visualChecked': 2,
+        'visualTotal': 4,
+        'visualSkipped': 1,
+      };
+      await messenger.handlePlatformMessage(
+        app.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('openScanFromNotification', {
+            'source': 'media',
+            'session': 's1',
+          }),
+        ),
+        null,
+      );
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.text('Memeriksa foto mirip'), findsOneWidget);
+      expect(find.text('2 dari 4 gambar diperiksa'), findsOneWidget);
+      expect(find.text('1 dilewati'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.5,
+      );
+      expect(find.textContaining('pribadi.jpg'), findsOneWidget);
+      expect(calls.where((c) => c.method == 'getScanState'), isEmpty);
+      expect(appCalls.where((c) => c.method == 'startBackgroundScan'), isEmpty);
+      masked = true;
+      pending = 'pause';
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.text('Menyimpan progres…'), findsOneWidget);
+      expect(find.textContaining('pribadi.jpg'), findsNothing);
+      outcome = 'complete';
+      saved = null;
+      backgroundServiceActive = false;
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.text('Pemindaian selesai.'), findsOneWidget);
+      expect(find.text('File besar'), findsOneWidget);
+      expect(find.text('Lanjutkan pemindaian'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'early pause is sent once at first session and rejected controls can retry',
+    (tester) async {
+      notificationAccess = true;
+      reject = true;
+      await open(tester, (call) async => null);
+      await tap(tester, 'Pindai penyimpanan');
+      await tap(tester, 'Jeda');
+      expect(find.text('Menyimpan progres…'), findsOneWidget);
+      saved = checkpoint(2);
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('belum diterima'), findsOneWidget);
+      expect(
+        appCalls.where((c) => c.method == 'controlBackgroundScan'),
+        hasLength(1),
+      );
+      reject = false;
+      await tap(tester, 'Batalkan pemindaian');
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Pemindaian dibatalkan'), findsOneWidget);
+      expect(find.textContaining('belum diterima'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'notification resume updates Home in place and restores after Android background',
+    (tester) async {
+      saved = checkpoint(3);
+      await open(tester, (call) async => null);
+      expect(find.text('Pemindaian dijeda'), findsOneWidget);
+      backgroundServiceActive = true;
+      saved = checkpoint(4);
+      await messenger.handlePlatformMessage(
+        app.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('scanControlChanged', 'media'),
+        ),
+        null,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Penyimpanan'), findsWidgets);
+      expect(find.text('4 media diperiksa'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 1));
+      saved = checkpoint(8);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await tap(tester, 'Buka Pemindaian');
+      expect(find.text('8 media diperiksa'), findsOneWidget);
+      expect(appCalls.where((c) => c.method == 'startBackgroundScan'), isEmpty);
+      await tap(tester, 'Jeda');
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(find.text('Pemindaian dijeda'), findsOneWidget);
+      await tap(tester, 'Pengaturan');
+      await tap(tester, 'Izin notifikasi pemindaian');
+      expect(
+        appCalls.where((c) => c.method == 'openNotificationSettings'),
+        hasLength(1),
+      );
+    },
+  );
+
+  testWidgets(
+    'settled cancellation after process death never offers a restart of staging',
+    (tester) async {
+      saved = {'state': 'cancelled'};
+      await open(tester, (call) async => page());
+      expect(find.text('Lanjutkan pemindaian'), findsNothing);
+      await tap(tester, 'Hasil');
+      expect(find.textContaining('Pemindaian dibatalkan'), findsOneWidget);
+      expect(find.text('File besar'), findsOneWidget);
+      expect(
+        calls.any((c) => c.method == 'readBatch' || c.method == 'publishScan'),
+        isFalse,
+      );
+    },
+  );
+
+  testWidgets('notification launch restores the media checkpoint on results', (
+    tester,
+  ) async {
+    saved = checkpoint(3);
+    await open(tester, (call) async => page());
+    final codec = const StandardMethodCodec();
+    final response = await messenger.handlePlatformMessage(
+      app.name,
+      codec.encodeMethodCall(
+        const MethodCall('openScanFromNotification', {
+          'source': 'media',
+          'session': 's1',
+        }),
+      ),
+      null,
+    );
+    expect(codec.decodeEnvelope(response!), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Hasil pindai'), findsOneWidget);
+    expect(find.text('Lanjutkan pemindaian'), findsOneWidget);
+  });
 
   testWidgets('cancel during a batch never requests another batch', (
     tester,

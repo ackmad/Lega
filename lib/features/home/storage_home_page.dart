@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/android_app_service.dart';
@@ -23,7 +25,9 @@ class StorageHomePage extends StatefulWidget {
 
 class _StorageHomePageState extends State<StorageHomePage>
     with WidgetsBindingObserver {
-  final _inventory = MediaInventory();
+  late final _inventory = MediaInventory(appService: widget.appService);
+  late final StreamSubscription<String> _controls;
+  bool _showScan = false;
   bool _background = false;
   StorageStats? _stats;
   bool _isLoading = true;
@@ -31,6 +35,8 @@ class _StorageHomePageState extends State<StorageHomePage>
   MediaAccess _mediaAccess = MediaAccess.unknown;
   bool _isAccessLoading = true;
   bool _pendingSystemSettings = false;
+  bool _pendingNotificationPermission = false;
+  Map<String, Object?>? _pendingScanLaunch;
   int _selectedDestination = 0;
 
   @override
@@ -38,13 +44,21 @@ class _StorageHomePageState extends State<StorageHomePage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _inventory.addListener(_onInventoryChange);
+    widget.appService.setScanLaunchHandler(_onScanLaunch);
+    _controls = widget.appService.scanControls.listen((source) {
+      if (source == 'media' && !_background)
+        unawaited(_inventory.openBackgroundScan());
+    });
     _readStorageStats();
     _readMediaAccess();
+    _consumeScanLaunch();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.appService.setScanLaunchHandler(null);
+    _controls.cancel();
     _inventory.dispose();
     super.dispose();
   }
@@ -53,7 +67,15 @@ class _StorageHomePageState extends State<StorageHomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _background = true;
-      _inventory.setAccess(MediaAccess.unknown);
+      if (!_pendingNotificationPermission) {
+        _inventory.setAccess(MediaAccess.unknown);
+      }
+    }
+    if (state == AppLifecycleState.resumed &&
+        !_background &&
+        _inventory.paused &&
+        !_pendingNotificationPermission) {
+      unawaited(_inventory.openBackgroundScan());
     }
     if (state == AppLifecycleState.resumed &&
         (_pendingSystemSettings || _background)) {
@@ -61,6 +83,7 @@ class _StorageHomePageState extends State<StorageHomePage>
       _pendingSystemSettings = false;
       _readStorageStats();
       _readMediaAccess();
+      _takePendingScanLaunch();
     }
   }
 
@@ -73,9 +96,18 @@ class _StorageHomePageState extends State<StorageHomePage>
     } else {
       setState(() {});
     }
+    unawaited(_takePendingScanLaunch());
   }
 
-  void _showResults() => setState(() => _selectedDestination = 1);
+  void _showResults() => setState(() {
+    _selectedDestination = 1;
+    _showScan = false;
+  });
+
+  void _openScan() => setState(() {
+    _showScan = true;
+    _selectedDestination = 1;
+  });
 
   Future<void> _readStorageStats() async {
     setState(() {
@@ -108,6 +140,7 @@ class _StorageHomePageState extends State<StorageHomePage>
         _mediaAccess = access;
         _isAccessLoading = false;
       });
+      _takePendingScanLaunch();
     } on Exception {
       if (!mounted) return;
       _inventory.setAccess(MediaAccess.unknown);
@@ -116,6 +149,64 @@ class _StorageHomePageState extends State<StorageHomePage>
         _isAccessLoading = false;
       });
     }
+  }
+
+  Future<void> _consumeScanLaunch() async {
+    try {
+      final launch = await widget.appService.consumeScanLaunch();
+      if (launch != null) await _onScanLaunch(launch);
+    } on Exception {
+      // The notification payload is optional; SQLite remains the recovery source.
+    } on TypeError {
+      // A malformed optional payload must not prevent the ordinary home flow.
+    }
+  }
+
+  Future<void> _onScanLaunch(Map<String, Object?> launch) async {
+    final source = launch['source'];
+    if (source != 'media' && source != 'documents') return;
+    if (source == 'documents' && launch['session'] is! String) return;
+    _pendingScanLaunch = launch;
+    await _takePendingScanLaunch();
+    try {
+      await widget.appService.acknowledgeScanLaunch(launch);
+    } on Exception {
+      // A process restart will consume the intent again and reload its checkpoint.
+    }
+  }
+
+  Future<void> _takePendingScanLaunch() async {
+    final launch = _pendingScanLaunch;
+    if (launch == null || !mounted || _background) return;
+    if (launch['source'] == 'media' && _isAccessLoading) return;
+    _pendingScanLaunch = null;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    if (launch['source'] == 'media') {
+      _openScan();
+      unawaited(_inventory.openBackgroundScan());
+    } else {
+      unawaited(openLocalDocumentScan(context, launch['session'] as String));
+    }
+  }
+
+  Future<void> _startMediaScan() async {
+    if (_pendingNotificationPermission ||
+        !_inventory.allowed ||
+        _inventory.busy)
+      return;
+    _openScan();
+    _pendingNotificationPermission = true;
+    var backgroundAllowed = false;
+    try {
+      backgroundAllowed = await widget.appService
+          .requestScanNotificationAccess();
+    } on Exception {
+      backgroundAllowed = false;
+    } finally {
+      _pendingNotificationPermission = false;
+    }
+    if (mounted && !_background)
+      await _inventory.scan(backgroundAllowed: backgroundAllowed);
   }
 
   Future<void> _requestMediaAccess() async {
@@ -140,11 +231,9 @@ class _StorageHomePageState extends State<StorageHomePage>
     }
   }
 
-  Future<void> _openSystemSettings({required bool cacheSettings}) async {
+  Future<void> _openSystemSettings(Future<bool> Function() open) async {
     try {
-      final opened = cacheSettings
-          ? await widget.appService.openCacheSettings()
-          : await widget.appService.openAppSettings();
+      final opened = await open();
       if (!mounted) return;
       if (opened) {
         _pendingSystemSettings = true;
@@ -169,6 +258,8 @@ class _StorageHomePageState extends State<StorageHomePage>
       InventoryResults(
         inventory: _inventory,
         onHome: () => setState(() => _selectedDestination = 0),
+        onScan: _startMediaScan,
+        onOpenScan: _showScan ? null : _openScan,
       ),
       _settingsContent(context),
     ];
@@ -200,7 +291,10 @@ class _StorageHomePageState extends State<StorageHomePage>
                 child: NavigationBar(
                   selectedIndex: _selectedDestination,
                   onDestinationSelected: (index) {
-                    setState(() => _selectedDestination = index);
+                    setState(() {
+                      _selectedDestination = index;
+                      _showScan = false;
+                    });
                   },
                   height: 68,
                   destinations: const [
@@ -263,15 +357,13 @@ class _StorageHomePageState extends State<StorageHomePage>
                 ),
                 const SizedBox(height: 14),
                 _heroCard(context),
+                const DocumentScanStatus(),
                 if (_inventory.allowed) ...[
                   const SizedBox(height: 14),
-                  ScanButton(
-                    inventory: _inventory,
-                    onScan: () {
-                      _showResults();
-                      _inventory.scan();
-                    },
-                  ),
+                  if (_inventory.running || _inventory.paused)
+                    MediaScanStatus(inventory: _inventory, onOpen: _openScan),
+                  if (!_inventory.running)
+                    ScanButton(inventory: _inventory, onScan: _startMediaScan),
                   if (_inventory.page case final page?) ...[
                     const SizedBox(height: 12),
                     InventoryCards(
@@ -338,6 +430,13 @@ class _StorageHomePageState extends State<StorageHomePage>
                 ),
                 const SizedBox(height: 14),
                 _mediaAccessCard(context),
+                TextButton.icon(
+                  onPressed: () => _openSystemSettings(
+                    widget.appService.openNotificationSettings,
+                  ),
+                  icon: const Icon(Icons.notifications_outlined),
+                  label: const Text('Izin notifikasi pemindaian'),
+                ),
                 const SizedBox(height: 12),
                 _cacheSettingsCard(context),
                 const SizedBox(height: 12),
@@ -397,14 +496,14 @@ class _StorageHomePageState extends State<StorageHomePage>
       onPressed: _isAccessLoading
           ? null
           : _mediaAccess == MediaAccess.full
-          ? () => _openSystemSettings(cacheSettings: false)
+          ? () => _openSystemSettings(widget.appService.openAppSettings)
           : _requestMediaAccess,
       secondaryLabel: _mediaAccess == MediaAccess.full
           ? null
           : 'Buka pengaturan aplikasi',
       onSecondaryPressed: _isAccessLoading || _mediaAccess == MediaAccess.full
           ? null
-          : () => _openSystemSettings(cacheSettings: false),
+          : () => _openSystemSettings(widget.appService.openAppSettings),
     );
   }
 
@@ -417,7 +516,7 @@ class _StorageHomePageState extends State<StorageHomePage>
       message:
           'Buka Pengaturan Android, pilih aplikasi, lalu pilih Hapus cache. Nama menu dapat berbeda menurut perangkat. Jangan pilih Hapus data.',
       actionLabel: 'Buka Pengaturan Android',
-      onPressed: () => _openSystemSettings(cacheSettings: true),
+      onPressed: () => _openSystemSettings(widget.appService.openCacheSettings),
     );
   }
 

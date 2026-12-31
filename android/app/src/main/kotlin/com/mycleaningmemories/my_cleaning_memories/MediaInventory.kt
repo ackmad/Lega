@@ -48,6 +48,8 @@ internal data class MediaScope(val images: Boolean, val videos: Boolean, val sel
 }
 
 internal class MediaInventory(private val context: Context) {
+    val scanItem = ScanItem(context)
+    private val scanLock = Any()
     @Volatile private var epoch = 0L
     @Volatile private var accessToken = UUID.randomUUID().toString()
     @Volatile private var active: String? = null
@@ -114,12 +116,82 @@ internal class MediaInventory(private val context: Context) {
             Columns.WIDTH, Columns.HEIGHT, Columns.IS_FAVORITE, Columns.GENERATION_MODIFIED)
     }
 
-    fun invalidateAccess() {
+    fun invalidateAccess() = synchronized(scanLock) {
+        scanItem.clear()
         epoch++
         idleReader.getAndSet(null)?.close()
         invalidatePlan()
         accessToken = UUID.randomUUID().toString()
         partialResult = null
+        active = null
+    }
+
+    internal fun readNextWorkerBatch(session: String?, resume: Boolean): Map<String, Any> {
+        val scope = MediaScope.read(context)
+        if (scope.access == "denied") throw SecurityException()
+        return synchronized(scanLock) { readBatch(scope, session, epoch, resume) }
+    }
+
+    internal fun workerProgress(): Map<String, Any>? = synchronized(scanLock) {
+        val scope = MediaScope.read(context)
+        if (scope.access == "denied") return@synchronized null
+        pending(scope)?.let(::progressResponse)
+    }
+
+    internal fun requestWorkerPause(session: String) = synchronized(scanLock) {
+        store.requestPause(session)
+    }
+
+    internal fun requestWorkerCancel(session: String) = synchronized(scanLock) {
+        store.requestCancel(session)
+    }
+
+    internal fun settleWorkerRequest(session: String): String = synchronized(scanLock) {
+        val state = store.settleRequest(session)
+        if (state != "running") {
+            active = null
+            scanItem.clear()
+        }
+        state
+    }
+
+    internal fun cancelWorkerScan(session: String) = synchronized(scanLock) {
+        store.cancel(session)
+        active = null
+    }
+
+    internal fun publishWorkerScan(session: String) = synchronized(scanLock) {
+        val scope = MediaScope.read(context)
+        if (scope.access == "denied") throw SecurityException()
+        val requestEpoch = epoch
+        val progress = current(scope, session)
+        check(active == progress.session && progress.state == "running")
+        if (progress.changedSources(sources(scope)).isNotEmpty()) throw SourceChanged()
+        db.atomic {
+            store.publish(progress, scope.access == "partial")
+            requireCurrent(scope, requestEpoch)
+        }
+        active = null
+        if (scope.access == "partial") partialResult = progress.session
+        scanItem.clear()
+    }
+
+    internal fun candidateCount(session: String): Long = synchronized(scanLock) {
+        val scope = MediaScope.read(context)
+        if (scope.access == "denied") throw SecurityException()
+        requirePublished(scope,session)
+        db.rawQuery("""SELECT COUNT(*) FROM (
+            SELECT h.volume,h.media_id FROM hashes h JOIN duplicate_groups g USING(session,size,digest)
+                WHERE h.session=? AND h.done=1
+            UNION SELECT v.volume,v.media_id FROM visual_pairs p JOIN visual_features v
+                ON v.session=p.session AND v.id IN (p.reference,p.candidate) WHERE p.session=?
+            UNION SELECT volume,media_id FROM photo_tags WHERE session=? AND shot_hint IS NOT NULL
+            UNION SELECT volume,media_id FROM review_items WHERE session=? AND receipt IN ('likely','uncertain','failed')
+        )""",Array(4) { session }).use { it.moveToFirst(); it.getLong(0) }
+    }
+
+    internal fun markWorkerScanStarted() = synchronized(scanLock) {
+        // A persisted running session can be adopted after the process was restarted.
         active = null
     }
 
@@ -186,9 +258,11 @@ internal class MediaInventory(private val context: Context) {
                 if (call.method != "readBatch") idleReader.getAndSet(null)?.close()
                 if (call.method == "clearMediaIndex") {
                     require(call.arguments == null)
-                    synchronized(trashLock) {
-                        if (File(directory,"inventory.db").exists()) store.clearMediaIndex(trash)
-                        invalidateAccess()
+                    synchronized(scanLock) {
+                        synchronized(trashLock) {
+                            if (File(directory,"inventory.db").exists()) store.clearMediaIndex(trash)
+                            invalidateAccess()
+                        }
                     }
                     result.success(true)
                     return@setMethodCallHandler
@@ -199,13 +273,24 @@ internal class MediaInventory(private val context: Context) {
                 val requestEpoch = epoch
                 when (call.method) {
                     "getScanState" -> {
-                        val report = if (File(directory,"inventory.db").exists()) {
-                            synchronized(trashLock) {
-                                trash.recover()
-                                trash.report()
+                        val (report,progress) = synchronized(scanLock) {
+                            val cleanup = if (File(directory,"inventory.db").exists()) {
+                                synchronized(trashLock) {
+                                    trash.recover()
+                                    trash.report()
+                                }
+                            } else null
+                            cleanup to pending(scope)?.let { saved ->
+                                // A process can die between committing a control and settling its batch.
+                                val service = ScanForegroundService.currentStatus()
+                                if (saved.state in setOf("cancel_requested","pause_requested") &&
+                                    !(service["active"] == true && service["source"] == "media")) {
+                                    if (settleWorkerRequest(saved.session) == "cancelled") {
+                                        mapOf("state" to "cancelled")
+                                    } else progressResponse(store.progress(saved.session))
+                                } else progressResponse(saved)
                             }
-                        } else null
-                        val progress = pending(scope)?.let { progressResponse(it) }
+                        }
                         result.success(if (report == null) progress else
                             mapOf("progress" to progress,"cleanup" to report))
                     }
@@ -215,26 +300,23 @@ internal class MediaInventory(private val context: Context) {
                         confirmTrash(scope,requestEpoch,session,call.argument<String>("revision"),
                             call.argument<String>("plan"),show)
                     })
-                    "readBatch" -> result.success(readBatch(scope, session, requestEpoch,
+                    "readBatch" -> result.success(readNextWorkerBatch(session,
                         call.argument<Boolean>("resume") == true))
                     "pauseScan", "cancelScan" -> {
-                        val current = current(scope, session)
-                        val cancel = call.method == "cancelScan"
-                        if (cancel) store.cancel(current.session) else store.setState(current.session, "paused")
-                        active = null
-                        result.success(if (cancel) true else progressResponse(current))
+                        result.success(synchronized(scanLock) {
+                            val current = current(scope, session)
+                            val cancel = call.method == "cancelScan"
+                            if (cancel) store.cancel(current.session)
+                            else store.setState(current.session, "paused")
+                            active = null
+                            scanItem.clear()
+                            if (cancel) ScanForegroundService.dismissCheckpoint(context,"media",current.session)
+                            if (cancel) true else progressResponse(store.progress(current.session))
+                        })
                     }
                     "publishScan" -> {
                         invalidatePlan()
-                        val progress = current(scope, session)
-                        check(active == progress.session)
-                        if (progress.changedSources(sources(scope)).isNotEmpty()) throw SourceChanged()
-                        db.atomic {
-                            store.publish(progress, scope.access == "partial")
-                            requireCurrent(scope, requestEpoch)
-                        }
-                        active = null
-                        if (scope.access == "partial") partialResult = progress.session
+                        publishWorkerScan(requireNotNull(session))
                         result.success(true)
                     }
                     "readProtections", "setProtectionMask" -> {
@@ -436,6 +518,7 @@ internal class MediaInventory(private val context: Context) {
                 restarted = changed.isNotEmpty()
                 requireCurrent(scope, requestEpoch)
                 store.resume(session, changed)
+                ScanForegroundService.dismissCheckpoint(context,"media",session)
                 active = session
                 store.progress(session)
             } else {
@@ -443,6 +526,7 @@ internal class MediaInventory(private val context: Context) {
                 saved
             }
         }
+        if (resume || session == null) scanItem.clear()
         val source = progress.next
         if (source != null) {
             if (source.volume !in MediaStore.getExternalVolumeNames(context)) throw VolumeUnavailable()
@@ -481,7 +565,7 @@ internal class MediaInventory(private val context: Context) {
                         guard()
                     }
                     visual.getValue("visualChecked") < visual.getValue("visualTotal") ->
-                        store.similar.readBatch(context,id,::guard)
+                        store.similar.readBatch(context,id,scanItem,::guard)
                     visual.getValue("visualPairs") < 0 ->
                         store.similar.pair(id,visual.getValue("visualTotal").toInt(),::guard)
                     else -> {
@@ -492,7 +576,7 @@ internal class MediaInventory(private val context: Context) {
                         } else if (ocr["ocrChecked"] != ocr["ocrTotal"]) {
                             val reader = idleReader.getAndSet(null) ?: ReceiptReader(context)
                             try {
-                                store.receipts.readBatch(context,id,reader,::guard)
+                                store.receipts.readBatch(context,id,reader,scanItem,::guard)
                                 guard()
                             } catch (e: Throwable) {
                                 reader.close()
@@ -505,7 +589,8 @@ internal class MediaInventory(private val context: Context) {
                 }
             }
         }
-        return progressResponse(updated) + ("restarted" to restarted)
+        val result = progressResponse(updated)
+        return result + ("restarted" to restarted) + scanItem.fields(updated.session, result["stage"] as? String)
     }
 
     private fun progressResponse(progress: ScanProgress): Map<String, Any> {
@@ -532,6 +617,7 @@ internal class MediaInventory(private val context: Context) {
             if (results.isNotEmpty() && item.size > budget) break
             requireCurrent(scope, requestEpoch)
             val source = progress.sources.single { it.volume == item.volume && it.video == item.video }
+            scanItem.update(progress.session,"duplicates",item.name)
             val digest = try {
                 fingerprint(source, item, requestEpoch)
             } catch (_: IOException) {
@@ -574,12 +660,13 @@ internal class MediaInventory(private val context: Context) {
     private fun queryBatch(source: ScanSource, session: String, previous: String?): Batch {
         val versions = linkedMapOf<Long, Long?>()
         val rows = mutableListOf<ContentValues>()
-        val projection = if (previous == null) PROJECTION else arrayOf(Columns._ID, Columns.GENERATION_MODIFIED)
+        val projection = if (previous == null) PROJECTION else arrayOf(Columns._ID, Columns.GENERATION_MODIFIED, Columns.DISPLAY_NAME)
         var last = source.lastId
         query(source, projection, "${Columns._ID} > ?", arrayOf(last.toString())).use {
             while (versions.size < BATCH && it.moveToNext()) {
                 val id = checkNotNull(it.number(Columns._ID))
                 check(id > last)
+                scanItem.update(session, if (source.video) "video" else "image", it.text(Columns.DISPLAY_NAME))
                 last = id
                 versions[id] = it.number(Columns.GENERATION_MODIFIED)
                 if (previous == null) rows.add(it.metadata(source, session, id))

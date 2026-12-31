@@ -2,6 +2,7 @@ package com.mycleaningmemories.my_cleaning_memories
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
 import java.util.concurrent.CompletableFuture
 import android.net.Uri
 import android.os.Build
@@ -13,12 +14,35 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private val inventory by lazy { MediaInventory(applicationContext) }
-
-    private val documents by lazy { LocalDocuments(applicationContext) }
+    private val scans by lazy { ScanCoordinator.get(applicationContext) }
     private var picker: CompletableFuture<Intent?>? = null
     private var pickerResult: Intent? = null
     private var pickerReturned = false
+    private var appChannel: MethodChannel? = null
+    private var pendingScanLaunch: Map<String, String>? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        scanLaunch(intent)?.let { launch ->
+            pendingScanLaunch = launch
+            appChannel?.invokeMethod("openScanFromNotification", launch)
+        }
+    }
+
+    private fun scanLaunch(intent: Intent?): Map<String, String>? {
+        if (intent?.action != ScanForegroundService.ACTION_OPEN_SCAN) return null
+        val source = intent.getStringExtra(ScanForegroundService.EXTRA_SOURCE) ?: return null
+        if (source != ScanForegroundService.SOURCE_MEDIA &&
+            source != ScanForegroundService.SOURCE_DOCUMENTS) return null
+        val session = intent.getStringExtra(ScanForegroundService.EXTRA_SESSION)
+        if (source == ScanForegroundService.SOURCE_DOCUMENTS && session.isNullOrBlank()) return null
+        intent.action = null
+        return buildMap {
+            put("source", source)
+            session?.let { put("session", it) }
+        }
+    }
 
     private fun pickDocument(tree: Boolean): Intent? {
         val reply = CompletableFuture<Intent?>()
@@ -110,35 +134,36 @@ class MainActivity : FlutterActivity() {
     override fun onPostResume() {
         super.onPostResume()
         resumed = true
-        documents.foreground = true
+        scans.activityResumed()
+        scans.onScanControl = { source -> appChannel?.invokeMethod("scanControlChanged",source) }
         deliverPicker()
         deliverTrashAnswer()
     }
 
     override fun onPause() {
         resumed = false
-        documents.foreground = false
+        scans.onScanControl = null
+        scans.activityPaused()
         super.onPause()
     }
 
     override fun onDestroy() {
         picker?.complete(null)
         picker = null
-        documents.close()
         trashReply?.complete(trashAnswer ?: TrashAnswer.LOST)
         trashReply = null
         super.onDestroy()
     }
 
     override fun onStop() {
-        inventory.invalidateAccess()
+        scans.activityStopped()
         super.onStop()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        documents.register(flutterEngine.dartExecutor.binaryMessenger,::pickDocument)
-        inventory.register(flutterEngine.dartExecutor.binaryMessenger,::showTrash)
+        scans.register(flutterEngine.dartExecutor.binaryMessenger,::pickDocument,::showTrash)
+        pendingScanLaunch = scanLaunch(intent) ?: pendingScanLaunch
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -160,10 +185,10 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(
+        appChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             APP_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        ).also { channel -> channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 HAS_COMPLETED_INTRODUCTION_METHOD -> result.success(
                     getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
@@ -180,16 +205,62 @@ class MainActivity : FlutterActivity() {
 
                 // Keep cancellation independent of the serial queue reading media streams.
                 "closeReview" -> {
-                    inventory.closeReview(call.argument<String>("revision"))
+                    scans.media.closeReview(call.argument<String>("revision"))
                     result.success(null)
                 }
                 GET_MEDIA_ACCESS_METHOD -> result.success(readMediaAccess())
                 REQUEST_MEDIA_ACCESS_METHOD -> requestMediaAccess(result)
+                "requestScanNotificationAccess" -> requestScanNotificationAccess(result)
+                "startBackgroundScan" -> {
+                    try {
+                        check(!isFinishing && !isDestroyed)
+                        ScanForegroundService.startFromUser(
+                            applicationContext,
+                            call.argument<String>("source") ?: ScanForegroundService.SOURCE_MEDIA,
+                            call.argument<String>("session"),
+                        )
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                "controlBackgroundScan" -> {
+                    try {
+                        result.success(ScanForegroundService.controlFromUser(
+                            applicationContext,
+                            call.argument<String>("action") ?: "",
+                            call.argument<String>("source") ?: "",
+                            call.argument<String>("session") ?: "",
+                        ))
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
+                "getBackgroundScanState" -> try {
+                    result.success(scans.displayStatus())
+                } catch (_: SecurityException) {
+                    result.error("access_changed", null, null)
+                }
+                "consumeScanLaunch" -> result.success(pendingScanLaunch.also { pendingScanLaunch = null })
+                "acknowledgeScanLaunch" -> {
+                    val source = call.argument<String>("source")
+                    val session = call.argument<String>("session")
+                    if (pendingScanLaunch?.get("source") == source &&
+                        pendingScanLaunch?.get("session") == session) pendingScanLaunch = null
+                    result.success(null)
+                }
+                "openNotificationSettings" -> result.success(try {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                    true
+                } catch (_: Exception) {
+                    openAppSettings()
+                })
                 OPEN_APP_SETTINGS_METHOD -> result.success(openAppSettings())
                 OPEN_CACHE_SETTINGS_METHOD -> result.success(openCacheSettings())
                 else -> result.notImplemented()
             }
-        }
+        } }
     }
 
     override fun onRequestPermissionsResult(
@@ -198,6 +269,16 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
+            val result = pendingNotificationPermissionResult ?: return
+            pendingNotificationPermissionResult = null
+            if (grantResults.isNotEmpty()) {
+                getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE).edit()
+                    .putBoolean(NOTIFICATION_PERMISSION_ASKED_KEY, true).apply()
+            }
+            result.success(ScanForegroundService.canStartBackground(this))
+            return
+        }
         if (requestCode != MEDIA_PERMISSION_REQUEST_CODE) return
 
         val result = pendingMediaPermissionResult ?: return
@@ -213,6 +294,39 @@ class MainActivity : FlutterActivity() {
     }
 
     private var pendingMediaPermissionResult: MethodChannel.Result? = null
+    private var pendingNotificationPermissionResult: MethodChannel.Result? = null
+
+    private fun requestScanNotificationAccess(result: MethodChannel.Result) {
+        if (pendingNotificationPermissionResult != null || pendingMediaPermissionResult != null || !resumed) {
+            result.error("permission_request_active", "Permintaan izin masih berlangsung.", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED) {
+            result.success(ScanForegroundService.canStartBackground(this))
+            return
+        }
+        val preferences = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
+        val askedBefore = preferences.getBoolean(NOTIFICATION_PERMISSION_ASKED_KEY, false)
+        val shouldShowRationale = shouldShowRequestPermissionRationale(
+            android.Manifest.permission.POST_NOTIFICATIONS,
+        )
+        if (askedBefore && !shouldShowRationale) {
+            result.success(false)
+            return
+        }
+        pendingNotificationPermissionResult = result
+        try {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION_REQUEST_CODE,
+            )
+        } catch (_: Exception) {
+            pendingNotificationPermissionResult = null
+            result.success(false)
+        }
+    }
 
     private fun requestMediaAccess(result: MethodChannel.Result) {
         if (pendingMediaPermissionResult != null) {
@@ -237,7 +351,7 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        inventory.invalidateAccess()
+        scans.media.invalidateAccess()
         pendingMediaPermissionResult = result
         try {
             requestPermissions(mediaPermissionsForDevice(), MEDIA_PERMISSION_REQUEST_CODE)
@@ -338,9 +452,11 @@ class MainActivity : FlutterActivity() {
         const val DOCUMENT_REQUEST = 4104
         const val TRASH_REQUEST = 4103
         const val MEDIA_PERMISSION_REQUEST_CODE = 4102
+        const val NOTIFICATION_PERMISSION_REQUEST_CODE = 4105
         const val PREFERENCES_NAME = "local_preferences"
         const val INTRODUCTION_COMPLETE_KEY = "introduction_complete"
         const val ACCESS_DENIED = "denied"
         const val MEDIA_PERMISSION_DENIED_KEY = "media_permission_denied_once"
+        const val NOTIFICATION_PERMISSION_ASKED_KEY = "scan_notification_permission_asked"
     }
 }

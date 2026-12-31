@@ -15,6 +15,7 @@ internal class VolumeUnavailable : Exception()
 
 internal data class ScanProgress(
     val session: String,
+    val state: String,
     val sources: List<ScanSource>,
     val processed: Long,
     val reused: Long,
@@ -32,7 +33,7 @@ internal data class ScanProgress(
     }
 
     fun response() = mapOf(
-        "session" to session, "processed" to processed, "reused" to reused,
+        "session" to session, "state" to state, "processed" to processed, "reused" to reused,
         "ready" to (next == null),
         "stage" to when (next?.video) {
             true -> "video"
@@ -85,13 +86,15 @@ internal class ScanStore(private val db: SQLiteDatabase) {
 
     fun pending(scope: String): ScanProgress? {
         val session = db.rawQuery(
-            "SELECT session FROM scan_sessions WHERE scope=? AND state IN ('running','paused')",
+            "SELECT session FROM scan_sessions WHERE scope=? AND state IN " +
+                "('running','pause_requested','paused','cancel_requested')",
             arrayOf(scope),
         ).use { if (it.moveToFirst()) it.getString(0) else return null }
         return progress(session)
     }
 
     fun progress(session: String): ScanProgress {
+        val state = state(session) ?: throw IllegalStateException("scan_missing")
         val sources = mutableListOf<ScanSource>()
         var processed = 0L
         var reused = 0L
@@ -105,8 +108,12 @@ internal class ScanStore(private val db: SQLiteDatabase) {
             }
         }
         check(sources.isNotEmpty())
-        return ScanProgress(session, sources, processed, reused)
+        return ScanProgress(session, state, sources, processed, reused)
     }
+
+    fun state(session: String): String? = db.rawQuery(
+        "SELECT state FROM scan_sessions WHERE session=?", arrayOf(session),
+    ).use { if (it.moveToFirst()) it.getString(0) else null }
 
     fun begin(id: String, scope: String, sources: List<ScanSource>) = db.atomic {
         db.execSQL("INSERT OR REPLACE INTO scan_sessions VALUES(?, ?, ?, 'running')",
@@ -121,12 +128,56 @@ internal class ScanStore(private val db: SQLiteDatabase) {
                 source.version, source.generation))
     }
 
-    fun setState(id: String, state: String) {
-        db.execSQL("UPDATE scan_sessions SET state=? WHERE session=?", arrayOf(state, id))
+    fun setState(id: String, nextState: String) = db.atomic {
+        val current = state(id) ?: throw IllegalStateException("scan_missing")
+        val allowed = when (nextState) {
+            "running" -> setOf("running", "paused", "pause_requested")
+            "paused" -> setOf("running", "pause_requested", "paused")
+            else -> throw IllegalArgumentException("scan_state")
+        }
+        check(current in allowed)
+        db.execSQL("UPDATE scan_sessions SET state=? WHERE session=? AND state=?",
+            arrayOf(nextState, id, current))
+    }
+
+    fun requestPause(id: String) = request(id, "pause_requested", setOf("running"))
+
+    fun requestCancel(id: String) = request(
+        id, "cancel_requested", setOf("running", "pause_requested", "paused"),
+    )
+
+    private fun request(id: String, target: String, allowed: Set<String>) = db.atomic {
+        val current = state(id) ?: throw IllegalStateException("scan_missing")
+        if (current == target || (target == "pause_requested" && current == "paused") ||
+            (target == "cancel_requested" && current == "cancelled")) return@atomic
+        check(current in allowed)
+        db.execSQL("UPDATE scan_sessions SET state=? WHERE session=? AND state=?",
+            arrayOf(target, id, current))
+    }
+
+    fun settleRequest(id: String): String = db.atomic {
+        when (state(id) ?: throw IllegalStateException("scan_missing")) {
+            "pause_requested" -> {
+                db.execSQL("UPDATE scan_sessions SET state='paused' WHERE session=? AND state='pause_requested'",
+                    arrayOf(id))
+                "paused"
+            }
+            "cancel_requested" -> {
+                discardStaging(id)
+                "cancelled"
+            }
+            else -> state(id)!!
+        }
     }
 
     fun cancel(id: String) = db.atomic {
-        setState(id, "cancelled")
+        val current = state(id) ?: return@atomic
+        check(current in setOf("running", "pause_requested", "paused", "cancel_requested", "cancelled"))
+        discardStaging(id)
+    }
+
+    private fun discardStaging(id: String) {
+        db.execSQL("UPDATE scan_sessions SET state='cancelled' WHERE session=?", arrayOf(id))
         duplicates.discard(id)
         similar.discard(id)
         receipts.discard(id)
@@ -134,6 +185,8 @@ internal class ScanStore(private val db: SQLiteDatabase) {
     }
 
     fun resume(id: String, changed: List<ScanSource>) = db.atomic {
+        val current = state(id) ?: throw IllegalStateException("scan_missing")
+        check(current in setOf("running", "paused", "pause_requested"))
         if (changed.isNotEmpty()) {
             duplicates.discard(id)
             similar.discard(id)
@@ -144,7 +197,8 @@ internal class ScanStore(private val db: SQLiteDatabase) {
                 arrayOf(id, source.volume, if (source.video) "1" else "0"))
             insertSource(id, source)
         }
-        setState(id, "running")
+        db.execSQL("UPDATE scan_sessions SET state='running' WHERE session=? AND state=?",
+            arrayOf(id, current))
     }
 
     fun saveBatch(id: String, source: ScanSource, count: Int, reused: Int) {
@@ -189,6 +243,7 @@ internal class ScanStore(private val db: SQLiteDatabase) {
 
     fun publish(progress: ScanProgress, partial: Boolean) {
         val id = progress.session
+        check(state(id) == "running")
         val count = db.rawQuery("SELECT COUNT(*) FROM files WHERE session=?", arrayOf(id)).use {
             it.moveToFirst()
             it.getLong(0)

@@ -24,14 +24,55 @@ void main() {
   var picked = false;
   String? failure;
   var cancel = false;
+  var cancelledScan = false;
   var pending = false;
+  var allowBackground = false;
+  var backgroundActive = false;
+  var scanState = 'complete';
   setUp(() {
     picked = false;
     cancel = false;
+    cancelledScan = false;
     pending = false;
+    allowBackground = false;
+    backgroundActive = false;
+    scanState = 'complete';
     failure = null;
     calls.clear();
-    messenger.setMockMethodCallHandler(app, (call) async => 'denied');
+    messenger.setMockMethodCallHandler(app, (call) async {
+      return switch (call.method) {
+        'getMediaAccess' || 'requestMediaAccess' => 'denied',
+        'requestScanNotificationAccess' => allowBackground,
+        'startBackgroundScan' => () {
+          backgroundActive = true;
+          scanState = 'running';
+          return true;
+        }(),
+        'controlBackgroundScan' => () {
+          final command = (call.arguments as Map)['action'];
+          backgroundActive = false;
+          scanState = command == 'cancel' ? 'cancelled' : 'paused';
+          return true;
+        }(),
+        'getBackgroundScanState' => {
+          'active': backgroundActive,
+          'mask': true,
+          'item': 'rahasia.pdf',
+          if (backgroundActive)
+            'progress': {
+              'session': 's',
+              'tree': true,
+              'processed': 5,
+              'skipped': 2,
+              'ready': false,
+              'state': 'running',
+            },
+          'source': 'documents',
+          'session': 's',
+        },
+        _ => null,
+      };
+    });
     messenger.setMockMethodCallHandler(
       storage,
       (call) async => {
@@ -43,6 +84,10 @@ void main() {
       },
     );
     messenger.setMockMethodCallHandler(documents, (call) async {
+      if (call.method == 'scanStatus')
+        return picked
+            ? {'session': 's', 'state': scanState, 'processed': 3}
+            : null;
       calls.add(call);
       final args = call.arguments as Map? ?? {};
       expect(
@@ -54,8 +99,13 @@ void main() {
         case 'pick':
           if (cancel) return null;
           picked = true;
+          scanState = pending ? 'running' : 'complete';
         case 'forget':
           picked = false;
+          return true;
+        case 'cancelScan':
+          cancelledScan = true;
+          scanState = 'cancelled';
           return true;
         case 'preview':
           expect(args, {'session': 's', 'documentKey': 8});
@@ -68,6 +118,7 @@ void main() {
           };
         case 'batch':
           pending = false;
+          scanState = 'complete';
         case 'page':
           break;
         default:
@@ -82,7 +133,8 @@ void main() {
         'session': 's',
         'source': 'Contoh',
         'tree': true,
-        'ready': !pending,
+        'ready': !pending && !cancelledScan,
+        'state': cancelledScan ? 'cancelled' : scanState,
         'processed': 3,
         'skipped': 1,
         'count': show ? 1 : 0,
@@ -204,6 +256,68 @@ void main() {
       expect(calls.last.method, 'forget');
       expect(calls.last.arguments['session'], 's');
       expect(find.textContaining('File asli tetap'), findsOneWidget);
+    },
+  );
+  testWidgets('cancels a local document scan without releasing its source', (
+    t,
+  ) async {
+    picked = true;
+    pending = true;
+    await open(t);
+    await tap(t, 'Batalkan pemindaian');
+    expect(calls.any((call) => call.method == 'cancelScan'), isTrue);
+    expect(find.textContaining('Pemindaian dibatalkan'), findsOneWidget);
+    expect(calls.any((call) => call.method == 'forget'), isFalse);
+  });
+  testWidgets(
+    'background document scan pauses, resumes, and cancels by session',
+    (t) async {
+      allowBackground = true;
+      pending = true;
+      await open(t);
+      await tap(t, 'Pilih folder');
+      expect(find.text('Jeda'), findsOneWidget);
+      await tap(t, 'Jeda');
+      await t.pump(const Duration(milliseconds: 700));
+      await t.pumpAndSettle();
+      expect(find.text('Lanjutkan pemindaian'), findsOneWidget);
+      await tap(t, 'Lanjutkan pemindaian');
+      await tap(t, 'Batalkan pemindaian');
+      await t.pump(const Duration(milliseconds: 700));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Pemindaian dibatalkan'), findsOneWidget);
+      expect(calls.any((call) => call.method == 'batch'), isFalse);
+      expect(calls.any((call) => call.method == 'cancelScan'), isFalse);
+    },
+  );
+  testWidgets(
+    'document shortcut follows background, hides names and resumes the checkpoint',
+    (t) async {
+      allowBackground = true;
+      pending = true;
+      await open(t);
+      await tap(t, 'Pilih folder');
+      expect(find.text('5 entri diperiksa · 2 dilewati'), findsOneWidget);
+      expect(find.text('Nama file disamarkan'), findsOneWidget);
+      expect(find.textContaining('rahasia.pdf'), findsNothing);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Pemindaian dokumen berlangsung'), findsOneWidget);
+      await tap(t, 'Hasil');
+      await tap(t, 'Buka Pemindaian');
+      await tap(t, 'Jeda');
+      await t.pump(const Duration(milliseconds: 700));
+      await t.pumpAndSettle();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await tap(t, 'Lanjutkan pemindaian dokumen');
+      expect(backgroundActive, isTrue);
+      await tap(t, 'Batalkan pemindaian');
+      await t.pump(const Duration(milliseconds: 700));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Pemindaian dibatalkan'), findsOneWidget);
+      expect(find.textContaining('Tidak ada dokumen'), findsNothing);
+      expect(calls.where((c) => c.method == 'batch'), isEmpty);
     },
   );
   testWidgets('recheck access and close private preview in background', (

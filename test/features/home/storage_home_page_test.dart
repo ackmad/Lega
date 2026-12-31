@@ -13,6 +13,14 @@ void main() {
   const appChannel = MethodChannel('com.mycleaningmemories/app');
   var readCount = 0;
 
+  Object? appResponse(MethodCall call) => switch (call.method) {
+    'getMediaAccess' || 'requestMediaAccess' => 'denied',
+    'requestScanNotificationAccess' => false,
+    'getBackgroundScanState' => {'active': false},
+    'consumeScanLaunch' => null,
+    _ => false,
+  };
+
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
@@ -37,7 +45,10 @@ void main() {
             };
           });
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(appChannel, (call) async => 'denied');
+          .setMockMethodCallHandler(
+            appChannel,
+            (call) async => appResponse(call),
+          );
 
       await tester.pumpWidget(
         MaterialApp(
@@ -82,7 +93,10 @@ void main() {
           };
         });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(appChannel, (call) async => 'denied');
+        .setMockMethodCallHandler(
+          appChannel,
+          (call) async => appResponse(call),
+        );
 
     await tester.pumpWidget(
       MaterialApp(
@@ -122,7 +136,10 @@ void main() {
           };
         });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(appChannel, (call) async => 'denied');
+        .setMockMethodCallHandler(
+          appChannel,
+          (call) async => appResponse(call),
+        );
 
     await tester.pumpWidget(
       MaterialApp(
@@ -166,8 +183,7 @@ void main() {
         });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(appChannel, (call) async {
-          if (call.method == 'requestMediaAccess') return 'denied';
-          return 'denied';
+          return appResponse(call);
         });
 
     await tester.pumpWidget(
@@ -211,6 +227,8 @@ void main() {
           return switch (call.method) {
             'getMediaAccess' => 'denied',
             'openCacheSettings' => true,
+            'consumeScanLaunch' => null,
+            'getBackgroundScanState' => {'active': false},
             _ => false,
           };
         });
