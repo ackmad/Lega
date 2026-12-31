@@ -1,6 +1,6 @@
 # Lega — checklist implementasi
 
-**Lega 2.0.0+3** · Build release lokal, audit APK dan pengukuran RMX2101 selesai. Lihat §8 dan [catatan rilis](../release-notes-v2.0.0.md).
+**Lega 2.1.0+4** · T28 bar kapasitas dan T29 branding/build/audit lulus; commit, push dan GitHub Release dicatat setelah publikasi. Pemasangan RMX2101 menunggu koneksi ADB. Lihat [catatan rilis](../release-notes-v2.1.0.md).
 
 **Rilis v1.1 per 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 bertanda `[x]`. T03–T19 tetap `[ ]` sampai uji penerimaan di perangkat.
 
@@ -290,3 +290,13 @@ Pekerjaan ini memperluas V1 tanpa redesign. Rencana, keputusan platform, urutan 
   RMX2101 Android 11 menerima pembaruan release melalui `adb install -r`. SHA-256 cocok dan izin media tetap aktif. Median tiga peluncuran dingin turun dari 7.919 ms pada debug menjadi 759 ms pada release. `gfxinfo` tidak merekam frame navigasi. Persentil ke-95 interval SurfaceFlinger selama sembilan perpindahan tab adalah 16,85 ms pada release.
 
   Uji pemindaian latar belakang, notifikasi, layar mati, jeda, lanjut dan batal sebelumnya memakai debug di RMX2101. Uji release kali ini terbatas pada instalasi, peluncuran dan navigasi. Tidak ada tindakan terhadap media. Sertifikat masih Android Debug. Pengguna menyetujui commit, push dan [GitHub Release v2.0.0](https://github.com/ackmad/Lega/releases/tag/v2.0.0) untuk pengujian.
+
+- [x] **T28 · Bar kapasitas Beranda**
+  `lib/core/app_theme.dart` dan `lib/features/home/storage_home_page.dart` menerapkan jalur cekung, gradasi, penanda dan label yang mengikuti rasio terpakai sebelum pembulatan. Batas perubahan warna 75% dan 90%. Animasi mengikuti `disableAnimations`. Rumus kapasitas, pemindaian latar belakang dan kedua folder preview tetap utuh.
+
+  `test/features/home/storage_home_page_test.dart` menguji batas warna, posisi penanda, pengurangan gerak dan kondisi tanpa data. `dart format lib test` selesai, pemeriksaan ulang 28 file bersih, `flutter analyze --no-pub` tanpa temuan, `flutter test --no-pub -r expanded` lulus 88/88. Render widget ketiga level diperiksa pada lebar 348 dp. Tampilan baru belum diuji di HP Android 11.
+
+## 9. Branding dan rilis Lega v2.1.0
+
+- [ ] **T29 · Ikon, logo horizontal, build dan rilis v2.1.0**
+  Ikon dan logo dari lampiran pengguna sudah dikemas pada `assets/branding/`. Android menyediakan launcher PNG semua density dan adaptive icon berlatar putih. `BrandHeader` memakai logo horizontal pada Perkenalan dan Beranda. Versi `2.1.0+4`. `dart format --set-exit-if-changed lib test`, `flutter analyze --no-pub`, 88 tes Flutter, Gradle offline debug/release, serta `python3 test/privacy_check.py` lulus. APK release 98.561.083 byte, SHA-256 `f04a1bc5a7269317aa08527ffddc4343cb659fb0946534de11a79a51f6236827`, sertifikat Android Debug. ADB kosong, jadi pemasangan RMX2101 belum teruji. Lengkapi setelah commit/tag/push/rilis tanpa memasukkan folder preview.

@@ -420,6 +420,11 @@ class _StorageHomePageState extends State<StorageHomePage>
                 ],
                 if (_stats case final stats?) ...[
                   const SizedBox(height: 14),
+                  Text(
+                    'Penyimpanan',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
                   _capacityMetrics(context, stats, textScale),
                   const SizedBox(height: 8),
                   Text(
@@ -569,6 +574,7 @@ class _StorageHomePageState extends State<StorageHomePage>
     final fraction = stats == null || stats.totalBytes <= 0
         ? null
         : (stats.usedBytes / stats.totalBytes).clamp(0.0, 1.0);
+    final level = fraction == null ? null : CapacityLevel.forUsage(fraction);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
@@ -584,90 +590,66 @@ class _StorageHomePageState extends State<StorageHomePage>
         borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Penyimpanan', style: Theme.of(context).textTheme.titleSmall),
-          if (stats == null)
+          if (stats == null) ...[
+            Text('Penyimpanan', style: Theme.of(context).textTheme.titleSmall),
             Text(
               _isLoading
                   ? 'Membaca kapasitas perangkat'
                   : 'Data belum tersedia',
-            )
-          else ...[
+            ),
+          ] else ...[
             Wrap(
-              spacing: 8,
+              alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
               children: [
                 Text(
                   formatStorageBytes(stats.usedBytes),
                   style: const TextStyle(
                     fontSize: 32,
+                    height: 1.08,
+                    letterSpacing: -0.64,
                     fontWeight: FontWeight.w800,
                     color: AppColors.textPrimary,
                   ),
                 ),
-                Text(
-                  '${formatStorageBytes(stats.totalBytes)} total',
-                  style: const TextStyle(color: AppColors.textPrimary),
-                ),
+                if (level != null) _CapacityPill(level),
               ],
             ),
-            if (fraction != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Semantics(
-                      label: 'Penyimpanan terpakai',
-                      value: '${(100 * fraction).round()}%',
-                      child: Container(
-                        height: 10,
-                        alignment: Alignment.centerLeft,
-                        decoration: BoxDecoration(
-                          color: Colors.white60,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: FractionallySizedBox(
-                          widthFactor: fraction,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [Colors.white, AppColors.infoSurface],
-                              ),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Align(
-                      alignment: Alignment(fraction * 2 - 1, 0),
-                      child: const CircleAvatar(
-                        radius: 7,
-                        backgroundColor: Colors.white,
-                        child: CircleAvatar(
-                          radius: 4,
-                          backgroundColor: AppColors.teal,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            const SizedBox(height: 4),
             Wrap(
-              spacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              runSpacing: 4,
               children: [
                 Text(
-                  formatStorageBytes(stats.availableBytes),
-                  style: Theme.of(context).textTheme.titleMedium,
+                  'dari ${formatStorageBytes(stats.totalBytes)}',
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 12.5,
+                  ),
                 ),
-                const Text(
-                  'Tersedia untuk aplikasi',
-                  style: TextStyle(color: AppColors.textPrimary),
+                DefaultTextStyle.merge(
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  child: Wrap(
+                    spacing: 4,
+                    children: [
+                      Text(formatStorageBytes(stats.availableBytes)),
+                      const Text('Tersedia'),
+                    ],
+                  ),
                 ),
               ],
             ),
+            if (fraction != null && level != null)
+              _CapacityBar(fraction, level),
             Text(
               'Volume utama · ${_formatMeasuredAt(stats.measuredAt)}',
               style: const TextStyle(
@@ -844,6 +826,139 @@ class _StorageHomePageState extends State<StorageHomePage>
     final hour = measuredAt.hour.toString().padLeft(2, '0');
     final minute = measuredAt.minute.toString().padLeft(2, '0');
     return '${measuredAt.day} ${months[measuredAt.month - 1]} ${measuredAt.year}, $hour:$minute';
+  }
+}
+
+class _CapacityPill extends StatelessWidget {
+  const _CapacityPill(this.level);
+  final CapacityLevel level;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(
+      color: level.background,
+      borderRadius: BorderRadius.circular(40),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x140F172A),
+          offset: Offset(0, 1),
+          blurRadius: 4,
+        ),
+      ],
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(color: level.dot, shape: BoxShape.circle),
+          child: const SizedBox.square(dimension: 7),
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            switch (level) {
+              CapacityLevel.safe => 'Masih Aman',
+              CapacityLevel.warning => 'Mulai Penuh',
+              CapacityLevel.critical => 'Hampir Penuh',
+            },
+            style: TextStyle(
+              color: level.text,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _CapacityBar extends StatelessWidget {
+  const _CapacityBar(this.fraction, this.level);
+  final double fraction;
+  final CapacityLevel level;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      label: 'Penyimpanan terpakai',
+      value: '${(100 * fraction).round()}%',
+      child: Padding(
+        padding: const EdgeInsets.only(top: 9, bottom: 7),
+        child: TweenAnimationBuilder<double>(
+          key: ValueKey(still),
+          tween: Tween(begin: fraction, end: fraction),
+          duration: still ? Duration.zero : const Duration(milliseconds: 350),
+          curve: Curves.ease,
+          builder: (context, value, _) => LayoutBuilder(
+            builder: (context, box) {
+              final radius = (box.maxWidth / 2).clamp(0.0, 9.0);
+              final center = (box.maxWidth * value.clamp(.03, .97)).clamp(
+                radius,
+                box.maxWidth - radius,
+              );
+              return SizedBox(
+                height: radius * 2,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      height: 12,
+                      alignment: Alignment.centerLeft,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: const Color(0x140F172A)),
+                        borderRadius: BorderRadius.circular(12),
+                        // The short vertical gradient simulates an inset shadow without a blur layer.
+                        gradient: const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xDAD8E0E8), Color(0xD6FFFFFF)],
+                          stops: [0, .38],
+                        ),
+                      ),
+                      child: FractionallySizedBox(
+                        widthFactor: (value * 100).round() / 100,
+                        heightFactor: 1,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [level.start, level.end],
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: center - radius,
+                      child: Container(
+                        width: radius * 2,
+                        height: radius * 2,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                          border: Border.all(color: level.end, width: 3),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x380F172A),
+                              blurRadius: 6,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 }
 

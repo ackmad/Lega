@@ -48,6 +48,34 @@ abstract final class AppColors {
   static const infoSurface = Color(0xFFE0F2FE);
 }
 
+enum CapacityLevel {
+  safe(Color(0xFF10B981), AppColors.safe, Color(0xFF047857), Color(0xE6FFFFFF)),
+  warning(
+    Color(0xFFF59E0B),
+    AppColors.caution,
+    Color(0xFFB45309),
+    Color(0xEBFFFFFF),
+  ),
+  critical(
+    Color(0xFFF43F5E),
+    AppColors.error,
+    Color(0xFFB91C1C),
+    Color(0xF0FFFFFF),
+  );
+
+  const CapacityLevel(this.start, this.end, this.text, this.background);
+
+  final Color start, end, text, background;
+
+  Color get dot => this == critical ? const Color(0xFFEF4444) : start;
+
+  static CapacityLevel forUsage(double fraction) => switch (fraction) {
+    >= 0.90 => critical,
+    >= 0.75 => warning,
+    _ => safe,
+  };
+}
+
 ThemeData buildAppTheme() {
   final colorScheme = ColorScheme.fromSeed(
     seedColor: AppColors.info,

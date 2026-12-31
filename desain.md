@@ -2,6 +2,8 @@
 
 **Status T26** — Untuk UI Flutter v2.0, gunakan [preview-v2-html/](preview-v2-html/) sebagai satu-satunya referensi visual. Token dan komponen berasal dari [theme.css](preview-v2-html/styles/theme.css) dan [components.css](preview-v2-html/styles/components.css). Alur layar mengikuti [index.html](preview-v2-html/index.html) dan [app.js](preview-v2-html/scripts/app.js). Delapan layer PNG disalin ke `assets/`. Pada perangkat dengan pengurangan gerak, ilustrasi tampil statis. Validasi visual di HP Android 11 masih tertunda.
 
+**Branding v2.1.0** — Ikon aplikasi dan logo horizontal berasal dari gambar yang diberikan pengguna dan disimpan di `assets/branding/`. Logo horizontal tampil pada header bermerek Lega. Launcher Android memakai sumber ikon dengan kanvas putih, termasuk adaptive icon dengan latar putih. Uji visual pada RMX2101 menunggu koneksi perangkat.
+
 ## Arsip V1
 
 Bagian berikut merekam panduan sebelum migrasi T26.

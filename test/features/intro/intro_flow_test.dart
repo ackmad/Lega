@@ -46,6 +46,10 @@ void main() {
         tester.widget<MaterialApp>(find.byType(MaterialApp)).title,
         'Lega',
       );
+      expect(
+        find.bySemanticsLabel('Logo Lega Pembersih Memori'),
+        findsOneWidget,
+      );
       expect(find.text('Beri HP-mu ruang bernapas.'), findsOneWidget);
 
       await tester.ensureVisible(find.text('Berikan Akses & Mulai'));

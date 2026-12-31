@@ -16,28 +16,15 @@ class BrandHeader extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (title == 'Lega')
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [AppColors.safePill, AppColors.infoSurface],
-                  ),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.mintBorder),
-                ),
-                child: const Icon(
-                  Icons.eco_rounded,
-                  color: AppColors.safe,
-                  size: 21,
-                ),
-              ),
-            Text(
-              title,
-              style: Theme.of(context).textTheme.headlineSmall!.copyWith(
-                fontSize: title == 'Lega' ? 20 : 24,
-              ),
-            ),
+              Image.asset(
+                'assets/branding/logo_horizontal.png',
+                width: 132,
+                height: 44,
+                fit: BoxFit.contain,
+                semanticLabel: 'Logo Lega Pembersih Memori',
+              )
+            else
+              Text(title, style: Theme.of(context).textTheme.headlineSmall),
             const StatusPill('100% Offline'),
           ],
         ),

@@ -63,7 +63,8 @@ void main() {
       expect(find.byType(ListView), findsOneWidget);
       expect(find.text('Penyimpanan'), findsOneWidget);
       expect(find.text('98,0 GB'), findsWidgets);
-      expect(find.text('256,0 GB total'), findsOneWidget);
+      expect(find.text('dari 256,0 GB'), findsOneWidget);
+      expect(find.text('Masih Aman'), findsOneWidget);
       expect(find.textContaining('/storage/emulated/0'), findsOneWidget);
       expect(readCount, 1);
 
@@ -71,6 +72,100 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(readCount, 2);
+    },
+  );
+
+  testWidgets(
+    'capacity levels use raw usage and keep the thumb inside the track',
+    (tester) async {
+      var used = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          'volumePath': '/storage/emulated/0',
+          'totalBytes': 10000,
+          'freeBytes': 10000 - used,
+          'availableBytes': 0,
+          'measuredAtEpochMillis': 1798614000000,
+        },
+      );
+      messenger.setMockMethodCallHandler(
+        appChannel,
+        (call) async => appResponse(call),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: StorageHomePage(
+              service: StorageStatsService(channel: channel),
+              appService: const AndroidAppService(channel: appChannel),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bar = find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == 'Penyimpanan terpakai',
+      );
+      for (final (bytes, label, start, end) in const [
+        (0, 'Masih Aman', 0xFF10B981, 0xFF059669),
+        (7499, 'Masih Aman', 0xFF10B981, 0xFF059669),
+        (7500, 'Mulai Penuh', 0xFFF59E0B, 0xFFD97706),
+        (8999, 'Mulai Penuh', 0xFFF59E0B, 0xFFD97706),
+        (9000, 'Hampir Penuh', 0xFFF43F5E, 0xFFDC2626),
+        (10000, 'Hampir Penuh', 0xFFF43F5E, 0xFFDC2626),
+      ]) {
+        if (bytes != 0) {
+          used = bytes;
+          await tester.tap(find.byTooltip('Perbarui kapasitas'));
+          await tester.pump();
+          await tester.pump();
+        }
+        expect(find.text(label), findsOneWidget);
+        final fill = find.descendant(
+          of: bar,
+          matching: find.byType(FractionallySizedBox),
+        );
+        expect(
+          tester.widget<FractionallySizedBox>(fill).widthFactor,
+          (used / 100).round() / 100,
+        );
+        final boxes = tester
+            .widgetList<DecoratedBox>(
+              find.descendant(of: bar, matching: find.byType(DecoratedBox)),
+            )
+            .map((w) => w.decoration)
+            .whereType<BoxDecoration>();
+        expect(
+          boxes.any(
+            (b) =>
+                b.gradient ==
+                LinearGradient(colors: [Color(start), Color(end)]),
+          ),
+          isTrue,
+        );
+        final thumb = boxes.singleWhere((b) => b.shape == BoxShape.circle);
+        expect(thumb.border, Border.all(color: Color(end), width: 3));
+        final marker = find.descendant(
+          of: bar,
+          matching: find.byWidgetPredicate(
+            (w) => w is DecoratedBox && w.decoration == thumb,
+          ),
+        );
+        final track = tester.getRect(bar);
+        expect(
+          tester.getCenter(marker).dx,
+          closeTo(
+            track.left + track.width * (used / 10000).clamp(.03, .97),
+            .01,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+      }
     },
   );
 
@@ -109,6 +204,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Penyimpanan belum dapat dibaca'), findsOneWidget);
+    expect(find.text('Masih Aman'), findsNothing);
+    expect(find.bySemanticsLabel('Penyimpanan terpakai'), findsNothing);
     expect(find.text('Coba lagi'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Coba lagi'));

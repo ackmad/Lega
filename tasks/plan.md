@@ -1,6 +1,6 @@
 # Lega — rencana implementasi
 
-**UI Flutter v2.0** · T26 menerapkan §9. Versi lokal `2.0.0+3` telah dipasang di RMX2101. Lihat [hasil uji release](../release-notes-v2.0.0.md) dan [riwayat debug](todo.md#8-ui-flutter-v20).
+**Lega v2.1.0+4** · Scope rilis ini mencakup bar kapasitas dinamis T28, aset ikon aplikasi dan logo horizontal, validasi offline, pemasangan RMX2101, serta GitHub Release. T29 mencatat bukti dan kondisi setiap langkah. Pertahankan batas Android 11, data lokal, izin manifest, serta alur pemindaian v1.1.
 
 **Rilis v1.1 · 31 Desember 2026** · Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T25 selesai secara otomatis. Lihat [rincian dan checksum](../release-notes-v1.1.0.md) serta [uji penerimaan](uji-android-11-v1.1.md).
 

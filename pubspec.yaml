@@ -1,7 +1,7 @@
 name: my_cleaning_memories
 description: "Aplikasi lokal untuk meninjau penyimpanan perangkat dengan aman."
 publish_to: 'none'
-version: 2.0.0+3
+version: 2.1.0+4
 
 environment:
   sdk: ^3.9.2
@@ -19,3 +19,5 @@ flutter:
   assets:
     - assets/01_Selamat_Datang/
     - assets/02_Pemindaian/
+    - assets/branding/app_icon.png
+    - assets/branding/logo_horizontal.png

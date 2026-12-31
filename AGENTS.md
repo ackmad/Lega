@@ -2,7 +2,7 @@
 
 Dokumen ini menjadi panduan proyek untuk sesi dan agent yang mengerjakan aplikasi Lega (workspace lama bernama MyCleaningMemories). Semua skill dari luar proyek adalah rujukan yang dipakai secara selektif. Skill tidak memberi izin untuk memasang tool, mengakses jaringan, menghapus data, atau memperluas tugas.
 
-**Lega 2.0.0+3 · uji lokal** — Acuan visual tunggal ada di `preview-v2-html/`. [Catatan v2.0.0](release-notes-v2.0.0.md) memuat hasil build offline dan pengukuran release di RMX2101. Sertifikat masih Android Debug. Pengguna menyetujui commit, push dan [GitHub Release v2.0.0](https://github.com/ackmad/Lega/releases/tag/v2.0.0) untuk pengujian.
+**Lega 2.1.0+4 · finalisasi branding** — Build release memakai ikon aplikasi dan logo horizontal baru dari `assets/branding/`. Catatan rilis ada di `release-notes-v2.1.0.md`. Sertifikat release masih Android Debug. Status instalasi RMX2101, ukuran APK, dan tautan rilis dicatat setelah verifikasi selesai.
 
 **Rilis v1.1 · 31 Desember 2026** — Lega `1.1.0+2` (minSdk 30, targetSdk 36) lulus verifikasi otomatis untuk uji lokal. APK debug 172,3 MiB (180.646.432 byte) dan rilis 77,6 MiB (81.420.101 byte). Keduanya memakai sertifikat debug. Uji HP Android 11 dan sertifikat produksi masih tertunda. [GitHub Release v1.1.0](https://github.com/ackmad/Lega/releases/tag/v1.1.0) ditujukan untuk pengujian. T01–T02 dan T20–T25 selesai secara otomatis. T03–T19 tetap terbuka untuk uji penerimaan perangkat. Rilis GitHub sebelumnya adalah `v1.0.0`. Lihat [T25](tasks/todo.md) dan [daftar uji perangkat](tasks/uji-android-11-v1.1.md).
 
